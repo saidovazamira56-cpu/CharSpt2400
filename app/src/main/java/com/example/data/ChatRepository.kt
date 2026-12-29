@@ -164,10 +164,10 @@ class ChatRepository(private val chatDao: ChatDao) {
         userMessageText: String,
         imagePath: String?
     ): String? {
-        val apiKey = BuildConfig.GROQ_API_KEY
+        val apiKey = BuildConfig.GROQ_API_KEY.trim()
         if (apiKey.isBlank() || apiKey == "MY_GROQ_API_KEY") {
             throw IllegalStateException(
-                "API ключ Groq не настроен. Добавьте GROQ_API_KEY в панель Secrets в AI Studio."
+                "API ключ Groq не настроен. Добавьте GROQ_API_KEY в панель Secrets в AI Studio (или в GitHub Secrets при сборке APK)."
             )
         }
 
@@ -235,10 +235,10 @@ class ChatRepository(private val chatDao: ChatDao) {
         userMessageText: String,
         imagePath: String?
     ): String? {
-        val apiKey = BuildConfig.GEMINI_API_KEY
+        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
             throw IllegalStateException(
-                "API ключ Gemini не настроен. Добавьте GEMINI_API_KEY в панель Secrets в AI Studio."
+                "API ключ Gemini не настроен. Добавьте GEMINI_API_KEY в панель Secrets в AI Studio (или в GitHub Secrets при сборке APK)."
             )
         }
 
@@ -271,6 +271,15 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
 
         val contents = mutableListOf<GeminiContent>()
+        fun appendContent(role: String, parts: List<GeminiPart>) {
+            val last = contents.lastOrNull()
+            if (last != null && last.role == role) {
+                contents[contents.lastIndex] = last.copy(parts = last.parts + parts)
+            } else {
+                contents.add(GeminiContent(role = role, parts = parts))
+            }
+        }
+
         val historyMessages = if (dbMessages.isNotEmpty()) dbMessages.dropLast(1) else emptyList()
         historyMessages
             .filter { it.sender == "user" || it.sender == "model" }
@@ -282,11 +291,9 @@ class ChatRepository(private val chatDao: ChatDao) {
                     else -> ""
                 }
                 if (contentText.isNotEmpty()) {
-                    contents.add(
-                        GeminiContent(
-                            role = if (msg.sender == "user") "user" else "model",
-                            parts = listOf(GeminiPart(text = contentText))
-                        )
+                    appendContent(
+                        role = if (msg.sender == "user") "user" else "model",
+                        parts = listOf(GeminiPart(text = contentText))
                     )
                 }
             }
@@ -313,7 +320,7 @@ class ChatRepository(private val chatDao: ChatDao) {
             }
         }
         userParts.add(GeminiPart(text = effectivePrompt))
-        contents.add(GeminiContent(role = "user", parts = userParts))
+        appendContent(role = "user", parts = userParts)
 
         val systemContent = if (actualInstructionText.trim().isNotEmpty()) {
             GeminiContent(parts = listOf(GeminiPart(text = actualInstructionText.trim())))
@@ -335,12 +342,19 @@ class ChatRepository(private val chatDao: ChatDao) {
                 apiKey = apiKey,
                 request = request
             )
-            return response.candidates
-                ?.firstOrNull()
-                ?.content
-                ?.parts
-                ?.mapNotNull { it.text }
-                ?.joinToString("")
+            val candidate = response.candidates?.firstOrNull()
+            val text = candidate?.content?.parts?.mapNotNull { it.text }?.joinToString("")
+            if (text.isNullOrBlank()) {
+                val blockReason = response.promptFeedback?.blockReason
+                if (!blockReason.isNullOrBlank()) {
+                    throw IllegalStateException("Запрос заблокирован фильтром безопасности ($blockReason).")
+                }
+                val finishReason = candidate?.finishReason
+                if (!finishReason.isNullOrBlank() && finishReason != "STOP") {
+                    throw IllegalStateException("Ответ прерван моделью ($finishReason).")
+                }
+            }
+            return text
         }
 
         return if (mappedModel == MODEL_GEMINI_3_5_FLASH_LITE) {

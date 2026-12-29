@@ -89,6 +89,29 @@ jobs:
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "Resolved versionName=${VERSION_NAME}, tag_name=${TAG_NAME}"
 
+      - name: Configure API keys from GitHub Secrets
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          rm -f .env
+          touch .env
+          CLEAN_GEMINI="$(printf '%s' "$GEMINI_API_KEY" | tr -d '\r\n')"
+          CLEAN_GROQ="$(printf '%s' "$GROQ_API_KEY" | tr -d '\r\n')"
+          if [ -n "$CLEAN_GEMINI" ]; then
+            printf 'GEMINI_API_KEY=%s\n' "$CLEAN_GEMINI" >> .env
+            echo "GEMINI_API_KEY configured from GitHub Secrets."
+          else
+            echo "WARN: GEMINI_API_KEY secret is not set; using placeholder from .env.example."
+          fi
+          if [ -n "$CLEAN_GROQ" ]; then
+            printf 'GROQ_API_KEY=%s\n' "$CLEAN_GROQ" >> .env
+            echo "GROQ_API_KEY configured from GitHub Secrets."
+          else
+            echo "WARN: GROQ_API_KEY secret is not set; using placeholder from .env.example."
+          fi
+
       - name: Build Debug APK
         shell: bash
         run: |
@@ -100,6 +123,11 @@ jobs:
             --no-daemon \
             --no-configuration-cache \
             --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Clean up temporary .env
+        if: always()
+        shell: bash
+        run: rm -f .env
 
       - name: Write Gradle error summary on failure
         if: failure()

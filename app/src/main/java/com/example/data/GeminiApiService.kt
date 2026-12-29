@@ -58,8 +58,14 @@ data class GeminiCandidate(
 )
 
 @JsonClass(generateAdapter = true)
+data class GeminiPromptFeedback(
+    val blockReason: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class GeminiGenerateResponse(
-    val candidates: List<GeminiCandidate>? = null
+    val candidates: List<GeminiCandidate>? = null,
+    val promptFeedback: GeminiPromptFeedback? = null
 )
 
 @JsonClass(generateAdapter = true)
