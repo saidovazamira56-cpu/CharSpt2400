@@ -40,7 +40,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // System instruction (prompts chatbot roles)
-    val systemInstruction = MutableStateFlow("Ты ИИ-ассистент ChatSptAi, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке.")
+    val systemInstruction = MutableStateFlow("Ты ИИ-ассистент Qito Ai, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке.")
 
     // Default model to run (Gemini 4 Hydrogen is the fast free-tier default)
     val activeModel = MutableStateFlow(MODEL_GEMINI_4_HYDROGEN)
@@ -75,10 +75,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     init {
         // Load saved configurations
         viewModelScope.launch {
-            systemInstruction.value = repository.getSetting(
+            val loadedInstruction = repository.getSetting(
                 "system_instruction",
-                "Ты ИИ-ассистент ChatSptAi, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке."
+                "Ты ИИ-ассистент Qito Ai, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке."
             )
+            systemInstruction.value = loadedInstruction
+                .replace("ChatSptAi", "Qito Ai")
+                .replace("S-Ai", "Qito Ai")
             val savedModel = repository.getSetting("active_model", MODEL_GEMINI_4_HYDROGEN)
             activeModel.value = when (savedModel) {
                 "gemini-4-argon" -> MODEL_GEMINI_4_CARBON

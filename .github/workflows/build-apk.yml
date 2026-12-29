@@ -172,9 +172,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
-          name: "ChatSptAi v${{ steps.meta.outputs.version_name }} (build ${{ github.run_number }})"
+          name: "Qito Ai v${{ steps.meta.outputs.version_name }} (build ${{ github.run_number }})"
           body: |
-            ## 📱 Скачать ChatSptAi для Android
+            ## 📱 Скачать Qito Ai для Android
 
             Готовая сборка APK: **v${{ steps.meta.outputs.version_name }} (build ${{ github.run_number }})**
 

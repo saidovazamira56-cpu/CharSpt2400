@@ -117,7 +117,7 @@ fun ChatEmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Frosted liquid glass Spt emblem
+        // Frosted liquid glass Qito emblem
         Box(
             modifier = Modifier
                 .size(92.dp)
@@ -146,12 +146,12 @@ fun ChatEmptyState(
                     )
             )
             Text(
-                text = "Spt",
+                text = "Qito",
                 color = colors.textPrimary,
                 fontWeight = FontWeight.Black,
-                fontSize = 30.sp,
+                fontSize = 27.sp,
                 fontFamily = FontFamily.SansSerif,
-                letterSpacing = (-0.8).sp
+                letterSpacing = (-0.6).sp
             )
         }
 
@@ -282,8 +282,8 @@ fun ChatMessageItem(message: MessageEntity) {
         Text(
             text = when {
                 isUser -> "Вы"
-                isError -> "ChatSptAi • Ошибка"
-                else -> "ChatSptAi"
+                isError -> "Qito Ai • Ошибка"
+                else -> "Qito Ai"
             },
             color = when {
                 isUser -> colors.secondary
@@ -509,7 +509,7 @@ fun TypingIndicator() {
             .testTag("typing_indicator")
     ) {
         Text(
-            text = "ChatSptAi печатает...",
+            text = "Qito Ai печатает...",
             color = colors.primary.copy(alpha = 0.8f),
             fontWeight = FontWeight.SemiBold,
             fontSize = 11.5.sp,

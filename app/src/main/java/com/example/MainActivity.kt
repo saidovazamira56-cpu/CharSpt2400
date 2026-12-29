@@ -272,7 +272,7 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "ChatSptAi",
+                                        text = "Qito Ai",
                                         color = colors.textPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
@@ -550,15 +550,15 @@ fun DrawerPanelContent(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Spt",
+                    text = "Qito",
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Black,
-                    fontSize = 13.sp
+                    fontSize = 11.sp
                 )
             }
             Column {
                 Text(
-                    text = "ChatSptAi",
+                    text = "Qito Ai",
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
                     color = colors.textPrimary
@@ -813,7 +813,7 @@ fun DrawerPanelContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val presets = listOf(
-                        "Обычный" to "Ты ИИ-ассистент ChatSptAi, умный и отзывчивый собеседник. Отвечай подробно, понятно и по делу на русском языке.",
+                        "Обычный" to "Ты ИИ-ассистент Qito Ai, умный и отзывчивый собеседник. Отвечай подробно, понятно и по делу на русском языке.",
                         "Кодер" to "Ты опытный программист. Пиши качественный, понятный код с короткими структурированными комментариями.",
                         "Учитель" to "Ты терпеливый преподаватель. Объясняй решения задач и темы пошагово и простыми словами."
                     )

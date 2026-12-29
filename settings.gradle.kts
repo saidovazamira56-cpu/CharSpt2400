@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ChatSptAi"
+rootProject.name = "QitoAi"
 
 include(":app")

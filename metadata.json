@@ -1,6 +1,6 @@
 {
-  "name": "ChatSptAi",
-  "description": "Интеллектуальный ИИ-чат-бот ChatSptAi с глубокой поддержкой современных моделей и дизайном Liquid Glass.",
+  "name": "Qito Ai",
+  "description": "Интеллектуальный ИИ-чат Qito Ai с поддержкой современных моделей, анализом фото и дизайном матового жидкого стекла.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

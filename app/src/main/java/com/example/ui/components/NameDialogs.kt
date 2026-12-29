@@ -76,11 +76,11 @@ fun OnboardingNameDialog(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Spt",
+                    text = "Qito",
                     color = colors.textPrimary,
                     fontWeight = FontWeight.Black,
-                    fontSize = 21.sp,
-                    letterSpacing = (-0.5).sp
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.4).sp
                 )
             }
 
@@ -97,7 +97,7 @@ fun OnboardingNameDialog(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Добро пожаловать в ChatSptAi! Как к тебе обращаться?",
+                text = "Добро пожаловать в Qito Ai! Как к тебе обращаться?",
                 color = colors.textSecondary,
                 fontSize = 13.5.sp,
                 textAlign = TextAlign.Center,
