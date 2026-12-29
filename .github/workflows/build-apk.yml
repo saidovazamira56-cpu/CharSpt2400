@@ -16,8 +16,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
 
       - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -25,68 +28,93 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: '9.3.1'
+      - name: Set up Android SDK and accept licenses
+        uses: android-actions/setup-android@v4
 
-      - name: Restore or Generate Debug Keystore
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Restore or generate debug.keystore
         run: |
+          RESTORED=false
           if [ -f debug.keystore.base64 ]; then
             echo "Restoring debug.keystore from debug.keystore.base64..."
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            echo "Generating fallback debug.keystore..."
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            if [ -s debug.keystore ] && keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "debug.keystore restored and verified."
+              RESTORED=true
+            else
+              echo "Restored debug.keystore failed verification; regenerating fallback key..."
+              rm -f debug.keystore
+            fi
           fi
-          ls -la debug.keystore
 
-      - name: Make Gradlew Executable
-        run: chmod +x gradlew
+          if [ "$RESTORED" = false ]; then
+            echo "Generating fallback debug.keystore..."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
+          fi
 
-      - name: Build APK with Gradle
-        run: ./gradlew assembleDebug -Pandroid.builder.sdkDownload=true --stacktrace
-
-      - name: Prepare APK Asset
+      - name: Extract app versionName and build tag
+        id: meta
         run: |
-          mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/ChatSptAi-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/app-debug.apk
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="1.0"
+          fi
+          TAG_NAME="v${VERSION_NAME}-build-${{ github.run_number }}"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved versionName=${VERSION_NAME}, tag_name=${TAG_NAME}"
 
-      - name: Upload APK as Workflow Artifact
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug -Pandroid.builder.sdkDownload=true --no-configuration-cache --stacktrace
+
+      - name: Verify APK output
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK not found at $APK_PATH" >&2
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChatSptAi-debug-apk
-          path: release-assets/ChatSptAi-debug.apk
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Create or Update GitHub Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
-        if: success()
         with:
-          tag_name: v${{ github.run_number }}
-          name: "ChatSptAi APK v${{ github.run_number }}"
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: "ChatSptAi v${{ steps.meta.outputs.version_name }} (build ${{ github.run_number }})"
           body: |
             ## 📱 Скачать ChatSptAi для Android
 
-            Готовая сборка APK приложения **ChatSptAi** с поддержкой Firebase и Gemini API.
+            Готовая сборка APK: **v${{ steps.meta.outputs.version_name }} (build ${{ github.run_number }})**
 
             ### ⬇️ Прямое скачивание на телефон:
-            - **[Скачать ChatSptAi-debug.apk](https://github.com/${{ github.repository }}/releases/download/v${{ github.run_number }}/ChatSptAi-debug.apk)**
+            - **[Скачать app-debug.apk](https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag_name }}/app-debug.apk)**
 
             ---
-            - **Номер сборки:** ${{ github.run_number }}
-            - **Коммит:** `${{ github.sha }}`
+            - **Версия:** `${{ steps.meta.outputs.version_name }}`
+            - **Сборка:** `#${{ github.run_number }}`
             - **Ветка:** `${{ github.ref_name }}`
-
-            #### 💡 Как установить на телефон:
-            1. Нажмите на `ChatSptAi-debug.apk` ниже или по ссылке выше.
-            2. Дождитесь загрузки и откройте файл на смартфоне.
-            3. Если появится запрос, разрешите установку приложений из браузера или проводника.
-          files: |
-            release-assets/ChatSptAi-debug.apk
-            release-assets/app-debug.apk
+            - **Коммит:** `${{ github.sha }}`
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: "true"
           draft: false
           prerelease: false
         env:
