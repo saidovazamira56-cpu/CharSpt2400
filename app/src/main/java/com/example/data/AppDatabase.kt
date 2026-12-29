@@ -1,6 +1,8 @@
 package com.example.data
 
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "chat_sessions")
@@ -27,7 +29,8 @@ data class MessageEntity(
     val sessionId: Long,
     val sender: String, // "user", "model", or "error"
     val text: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val imagePath: String? = null
 )
 
 @Entity(tableName = "app_settings")
@@ -43,6 +46,9 @@ interface ChatDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: ChatSessionEntity): Long
+
+    @Query("UPDATE chat_sessions SET title = :title WHERE id = :id")
+    suspend fun updateSessionTitle(id: Long, title: String)
 
     @Delete
     suspend fun deleteSession(session: ChatSessionEntity)
@@ -63,13 +69,23 @@ interface ChatDao {
     suspend fun insertSetting(setting: SettingEntity)
 }
 
-@Database(entities = [ChatSessionEntity::class, MessageEntity::class, SettingEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [ChatSessionEntity::class, MessageEntity::class, SettingEntity::class],
+    version = 2,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN imagePath TEXT")
+            }
+        }
 
         fun getDatabase(context: android.content.Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -78,7 +94,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "sai_database"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                 INSTANCE = instance
                 instance

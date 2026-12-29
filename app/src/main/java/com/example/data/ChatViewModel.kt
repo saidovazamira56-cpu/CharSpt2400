@@ -1,10 +1,11 @@
 package com.example.data
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.util.ImageAttachmentHelper
 import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,9 +41,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // System instruction (prompts chatbot roles)
     val systemInstruction = MutableStateFlow("Ты ИИ-ассистент ChatSptAi, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке.")
-    
-    // Default model to run (Gemini 3.8 Flash is the recommended default)
-    val activeModel = MutableStateFlow("gemini-3.8-flash")
+
+    // Default model to run (Gemini 4 Hydrogen is the fast free-tier default)
+    val activeModel = MutableStateFlow(MODEL_GEMINI_4_HYDROGEN)
 
     // Active design theme choice
     val activeTheme = MutableStateFlow("DARK")
@@ -57,7 +58,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // Active Chat Session ID
     val activeSessionId = MutableStateFlow<Long?>(null)
 
-    // Current state showing whether Gemini is generating text
+    // Current state showing whether AI is generating text
     val isGenerating = MutableStateFlow(false)
 
     // Reactive Flow of messages of current session
@@ -78,9 +79,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 "system_instruction",
                 "Ты ИИ-ассистент ChatSptAi, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке."
             )
-            activeModel.value = repository.getSetting("active_model", "gemini-3.8-flash")
+            val savedModel = repository.getSetting("active_model", MODEL_GEMINI_4_HYDROGEN)
+            activeModel.value = when (savedModel) {
+                "gemini-4-argon" -> MODEL_GEMINI_4_CARBON
+                else -> savedModel
+            }
             val savedTheme = repository.getSetting("active_theme", "DARK")
-            // Migration check if old theme key was saved
             activeTheme.value = if (savedTheme in listOf("DARK", "LIGHT", "DARK_OLED")) savedTheme else "DARK"
             userName.value = repository.getSetting("user_name", "")
         }
@@ -148,30 +152,42 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendMessage(text: String) {
+    suspend fun importPickedPhoto(uri: Uri): String? {
+        return ImageAttachmentHelper.saveImageFromUri(getApplication(), uri)
+    }
+
+    fun sendMessage(text: String, imagePath: String? = null) {
         val sessionId = activeSessionId.value ?: return
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || isGenerating.value) return
+        val hasImage = !imagePath.isNullOrBlank()
+        if ((trimmed.isEmpty() && !hasImage) || isGenerating.value) return
 
         viewModelScope.launch {
-            // Save prompt locally
+            // Save prompt locally including optional persisted photo path
             val userMsgId = repository.insertMessage(
                 MessageEntity(
                     sessionId = sessionId,
                     sender = "user",
-                    text = trimmed
+                    text = trimmed,
+                    imagePath = if (hasImage) imagePath else null
                 )
             )
 
             if (currentUser.value != null) {
-                firestoreSyncRepository.syncMessage(sessionId, userMsgId, "user", trimmed)
+                val syncText = when {
+                    trimmed.isNotEmpty() && hasImage -> "[Фото] $trimmed"
+                    hasImage -> "[Фото]"
+                    else -> trimmed
+                }
+                firestoreSyncRepository.syncMessage(sessionId, userMsgId, "user", syncText)
             }
 
             // Auto-rename session on the first message from default name
             val currentSession = sessions.value.find { it.id == sessionId }
             if (currentSession != null && currentSession.title == "Новый диалог") {
-                val shortTitle = if (trimmed.length > 25) trimmed.substring(0, 22) + "..." else trimmed
-                repository.createNewSession(shortTitle)
+                val rawTitle = trimmed.ifEmpty { "Фото" }
+                val shortTitle = if (rawTitle.length > 25) rawTitle.substring(0, 22) + "..." else rawTitle
+                repository.renameSession(sessionId, shortTitle)
                 if (currentUser.value != null) {
                     firestoreSyncRepository.syncSession(sessionId, shortTitle, activeModel.value)
                 }
@@ -179,12 +195,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             isGenerating.value = true
 
-            // Send to Gemini via Firebase AI Logic
             val result = repository.sendMessageToGemini(
                 sessionId = sessionId,
                 modelName = activeModel.value,
                 systemInstructionText = systemInstruction.value,
-                userMessageText = trimmed
+                userMessageText = trimmed,
+                imagePath = if (hasImage) imagePath else null
             )
 
             result.onSuccess { modelReply ->

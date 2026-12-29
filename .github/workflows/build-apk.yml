@@ -30,9 +30,29 @@ jobs:
 
       - name: Set up Android SDK and accept licenses
         uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Accept SDK licenses and install required platform 36.1
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          set -o pipefail
+          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+
+      - name: Verify required project files
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            echo "ERROR: app/google-services.json is missing from the repository!" >&2
+            exit 1
+          fi
+          ls -la app/google-services.json gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
 
       - name: Restore or generate debug.keystore
         run: |
