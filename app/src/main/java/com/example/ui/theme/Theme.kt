@@ -137,9 +137,9 @@ data class ThemeOption(
 )
 
 val ThemeOptionsList = listOf(
-    ThemeOption("LIGHT", "Приятный белый", "Светлый перламутр и прозрачное стекло-лупа", lightThemeColors),
-    ThemeOption("DARK", "Приятный чёрный", "Глубокий графит и кристальное стекло с бликами", darkThemeColors),
-    ThemeOption("DARK_OLED", "OLED чёрный", "Чистый чёрный экран и ледяной ободок линзы", oledThemeColors)
+    ThemeOption("LIGHT", "Приятный белый", "Мягкий светлый фон и прозрачное стекло", lightThemeColors),
+    ThemeOption("DARK", "Приятный чёрный", "Глубокий графит и чистое прозрачное стекло", darkThemeColors),
+    ThemeOption("DARK_OLED", "OLED чёрный", "Чистый чёрный экран и тонкий контур стекла", oledThemeColors)
 )
 
 val LocalAppThemeColors = staticCompositionLocalOf {

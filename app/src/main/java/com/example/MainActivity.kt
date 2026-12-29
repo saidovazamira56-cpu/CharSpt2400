@@ -63,7 +63,6 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
@@ -117,7 +116,6 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.OnboardingNameDialog
 import com.example.ui.components.TypingIndicator
 import com.example.ui.components.frostedGlass
-import com.example.ui.components.lensShimmerSweep
 import com.example.ui.components.springClickable
 import com.example.ui.theme.LocalAppThemeColors
 import com.example.ui.theme.MyApplicationTheme
@@ -247,10 +245,8 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                                         colors = colors,
                                         baseColor = colors.glassBg,
                                         borderWidth = 1.2.dp,
-                                        elevation = 12.dp,
-                                        sheenAlphaMultiplier = 1.2f
+                                        elevation = 6.dp
                                     )
-                                    .lensShimmerSweep(colors = colors, durationMillis = 4800)
                                     .padding(horizontal = 14.dp, vertical = 9.dp)
                                     .testTag("top_bar_custom_model_pill")
                             ) {
@@ -395,7 +391,9 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                             LaunchedEffect(messages.size, isGenerating) {
                                 val target = messages.size + if (isGenerating) 1 else 0
                                 if (target > 0) {
-                                    lazyListState.animateScrollToItem(target - 1)
+                                    runCatching {
+                                        lazyListState.animateScrollToItem(target - 1)
+                                    }
                                 }
                             }
 
@@ -409,9 +407,9 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                                     ChatMessageItem(
                                         message = message,
                                         modifier = Modifier.animateItem(
-                                            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            fadeInSpec = tween(durationMillis = 220),
                                             placementSpec = spring(
-                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
                                                 stiffness = Spring.StiffnessMediumLow
                                             )
                                         )
@@ -428,21 +426,7 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                         }
                     }
 
-                    AnimatedVisibility(
-                        visible = isGenerating,
-                        enter = fadeIn(tween(180)),
-                        exit = fadeOut(tween(220))
-                    ) {
-                        LinearProgressIndicator(
-                            color = colors.primary,
-                            trackColor = colors.secondary.copy(alpha = 0.14f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 2.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     BottomInputPanel(
                         onSendMessage = { text, imagePath ->

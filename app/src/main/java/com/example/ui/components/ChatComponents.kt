@@ -196,8 +196,7 @@ fun ChatEmptyState(
                     accentBorderTint = colors.primary.copy(alpha = 0.55f)
                 )
                 .padding(4.dp)
-                .clip(CircleShape)
-                .lensShimmerSweep(colors = colors, durationMillis = 3600),
+                .clip(CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Image(
@@ -213,7 +212,7 @@ fun ChatEmptyState(
         Spacer(modifier = Modifier.height(26.dp))
 
         val displayName = userName.trim()
-        val greetingText = if (displayName.isNotEmpty()) "Привет, $displayName!" else "Привет!"
+        val greetingText = if (displayName.isNotEmpty()) "Дарова $displayName" else "Дарова"
 
         Text(
             text = greetingText,
@@ -231,7 +230,7 @@ fun ChatEmptyState(
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = "Задай вопрос, прикрепи фото или включи веб-поиск",
+            text = "Пиши че хочешь Твоя Апи́шка ответит",
             color = colors.textSecondary,
             fontWeight = FontWeight.Medium,
             fontSize = 14.5.sp,
@@ -382,12 +381,9 @@ fun ChatMessageItem(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                val p = entranceProgress.value
-                alpha = p.coerceIn(0f, 1f)
-                translationY = (1f - p) * 28f
-                val s = 0.94f + 0.06f * p
-                scaleX = s
-                scaleY = s
+                val p = entranceProgress.value.coerceIn(0f, 1f)
+                alpha = p
+                translationY = (1f - p) * 16f
             },
         horizontalAlignment = alignment
     ) {
@@ -677,45 +673,64 @@ private fun FullscreenImageDialog(
 @Composable
 fun TypingIndicator(isSearchingWeb: Boolean = false) {
     val colors = LocalAppThemeColors.current
-    val infiniteTransition = rememberInfiniteTransition(label = "typing_dots")
-
-    @Composable
-    fun animateDotOffset(delayMillis: Int): State<Float> {
-        return infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = -6f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 650
-                    0f at 0 using LinearOutSlowInEasing
-                    -6f at 210 using FastOutLinearInEasing
-                    0f at 420 using LinearEasing
-                    0f at 650
-                },
-                repeatMode = RepeatMode.Restart,
-                initialStartOffset = StartOffset(delayMillis)
-            ),
-            label = "dot_bounce"
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         )
     }
 
-    val globePulse by infiniteTransition.animateFloat(
-        initialValue = 0.86f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 800, easing = LinearOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "globe_pulse"
-    )
+    val infiniteTransition = rememberInfiniteTransition(label = "typing_wave")
 
-    val dot1 by animateDotOffset(0)
-    val dot2 by animateDotOffset(150)
-    val dot3 by animateDotOffset(300)
+    @Composable
+    fun animateDotAlpha(delayMillis: Int): State<Float> {
+        return infiniteTransition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 680,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(delayMillis)
+            ),
+            label = "dot_alpha"
+        )
+    }
+
+    @Composable
+    fun animateDotLift(delayMillis: Int): State<Float> {
+        return infiniteTransition.animateFloat(
+            initialValue = 1.5f,
+            targetValue = -1.5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 680,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(delayMillis)
+            ),
+            label = "dot_lift"
+        )
+    }
+
+    val alpha1 by animateDotAlpha(0)
+    val alpha2 by animateDotAlpha(180)
+    val alpha3 by animateDotAlpha(360)
+    val lift1 by animateDotLift(0)
+    val lift2 by animateDotLift(180)
+    val lift3 by animateDotLift(360)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                alpha = entrance.value.coerceIn(0f, 1f)
+                translationY = (1f - entrance.value) * 10f
+            }
             .testTag("typing_indicator")
     ) {
         Row(
@@ -727,18 +742,13 @@ fun TypingIndicator(isSearchingWeb: Boolean = false) {
                 Icon(
                     imageVector = Icons.Default.Language,
                     contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .graphicsLayer {
-                            scaleX = globePulse
-                            scaleY = globePulse
-                        }
+                    tint = colors.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.dp)
                 )
             }
             Text(
                 text = if (isSearchingWeb) "Qito Ai ищет в интернете..." else "Qito Ai печатает...",
-                color = colors.primary.copy(alpha = 0.9f),
+                color = colors.primary.copy(alpha = 0.85f),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.5.sp
             )
@@ -746,27 +756,28 @@ fun TypingIndicator(isSearchingWeb: Boolean = false) {
 
         Box(
             modifier = Modifier
-                .width(if (isSearchingWeb) 92.dp else 78.dp)
                 .frostedGlass(
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
                     colors = colors,
                     baseColor = colors.glassBg,
-                    elevation = 10.dp,
-                    accentBorderTint = if (isSearchingWeb) colors.primary.copy(alpha = 0.55f) else null
+                    borderWidth = 1.dp,
+                    elevation = 4.dp
                 )
-                .lensShimmerSweep(colors = colors, active = isSearchingWeb, durationMillis = 1900)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(dot1, dot2, dot3).forEach { offsetY ->
+                listOf(alpha1 to lift1, alpha2 to lift2, alpha3 to lift3).forEach { (dotAlpha, dotLift) ->
                     Box(
                         modifier = Modifier
-                            .offset(y = offsetY.dp)
                             .size(7.dp)
+                            .graphicsLayer {
+                                alpha = dotAlpha
+                                translationY = dotLift.dp.toPx()
+                            }
                             .clip(CircleShape)
                             .background(colors.primary)
                     )
@@ -1201,7 +1212,6 @@ fun BottomInputPanel(
                         borderWidth = 1.dp,
                         accentBorderTint = if (!isWebSearchSupported) colors.errorBorder else colors.primary.copy(alpha = 0.6f)
                     )
-                    .lensShimmerSweep(colors = colors, active = isWebSearchSupported, durationMillis = 2800)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("web_search_status_pill")
             ) {
@@ -1406,8 +1416,7 @@ fun BottomInputPanel(
                                         width = if (webSearchEnabled) 1.3.dp else 0.85.dp,
                                         color = if (webSearchEnabled) colors.primary else colors.glassRimTop.copy(alpha = 0.45f),
                                         shape = CircleShape
-                                    )
-                                    .lensShimmerSweep(colors = colors, active = webSearchEnabled, durationMillis = 2600),
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
