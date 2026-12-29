@@ -20,18 +20,29 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ui.theme.LocalAppThemeColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,19 +54,29 @@ fun OnboardingNameDialog(
     val colors = LocalAppThemeColors.current
     var nameInput by remember { mutableStateOf(currentName) }
     val dialogShape = RoundedCornerShape(28.dp)
+    val popIn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        popIn.animateTo(1f, spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow))
+    }
 
     BasicAlertDialog(
         onDismissRequest = { /* mandatory onboarding */ },
         modifier = Modifier
             .fillMaxWidth(0.92f)
+            .graphicsLayer {
+                alpha = popIn.value.coerceIn(0f, 1f)
+                val s = 0.88f + 0.12f * popIn.value
+                scaleX = s
+                scaleY = s
+            }
             .frostedGlass(
                 shape = dialogShape,
                 colors = colors,
                 baseColor = colors.glassBg,
-                borderWidth = 1.3.dp,
+                borderWidth = 1.4.dp,
                 elevation = 24.dp,
-                sheenAlphaMultiplier = 1.25f,
-                accentBorderTint = colors.primary.copy(alpha = 0.35f)
+                sheenAlphaMultiplier = 1.35f,
+                accentBorderTint = colors.primary.copy(alpha = 0.45f)
             )
             .padding(24.dp)
     ) {
@@ -65,22 +86,25 @@ fun OnboardingNameDialog(
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(72.dp)
                     .frostedGlass(
                         shape = CircleShape,
                         colors = colors,
                         baseColor = colors.inputFill,
-                        borderWidth = 1.2.dp,
-                        accentBorderTint = colors.primary.copy(alpha = 0.45f)
-                    ),
+                        borderWidth = 1.3.dp,
+                        accentBorderTint = colors.primary.copy(alpha = 0.5f)
+                    )
+                    .padding(3.dp)
+                    .clip(CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Qito",
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 18.sp,
-                    letterSpacing = (-0.4).sp
+                Image(
+                    painter = painterResource(id = R.drawable.qito_ai_logo),
+                    contentDescription = "Логотип Qito Ai",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
                 )
             }
 
@@ -159,19 +183,29 @@ fun ChangeNameDialog(
     val colors = LocalAppThemeColors.current
     var nameInput by remember { mutableStateOf(currentName) }
     val dialogShape = RoundedCornerShape(26.dp)
+    val popIn = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        popIn.animateTo(1f, spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow))
+    }
 
     BasicAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier
             .fillMaxWidth(0.92f)
+            .graphicsLayer {
+                alpha = popIn.value.coerceIn(0f, 1f)
+                val s = 0.88f + 0.12f * popIn.value
+                scaleX = s
+                scaleY = s
+            }
             .frostedGlass(
                 shape = dialogShape,
                 colors = colors,
                 baseColor = colors.glassBg,
-                borderWidth = 1.2.dp,
+                borderWidth = 1.3.dp,
                 elevation = 22.dp,
-                sheenAlphaMultiplier = 1.2f,
-                accentBorderTint = colors.primary.copy(alpha = 0.3f)
+                sheenAlphaMultiplier = 1.3f,
+                accentBorderTint = colors.primary.copy(alpha = 0.4f)
             )
             .padding(24.dp)
     ) {

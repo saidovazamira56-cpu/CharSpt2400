@@ -1,7 +1,10 @@
 package com.example.data
 
 import com.squareup.moshi.Json
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -14,6 +17,32 @@ import retrofit2.http.Path
 import java.util.concurrent.TimeUnit
 
 const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/"
+
+/**
+ * Empty marker serialized as `{}` so Gemini REST v1beta enables Google Search Grounding.
+ */
+object GeminiGoogleSearchTool
+
+class GeminiGoogleSearchToolAdapter : JsonAdapter<GeminiGoogleSearchTool>() {
+    override fun fromJson(reader: JsonReader): GeminiGoogleSearchTool {
+        reader.skipValue()
+        return GeminiGoogleSearchTool
+    }
+
+    override fun toJson(writer: JsonWriter, value: GeminiGoogleSearchTool?) {
+        if (value == null) {
+            writer.nullValue()
+        } else {
+            writer.beginObject()
+            writer.endObject()
+        }
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class GeminiTool(
+    val googleSearch: GeminiGoogleSearchTool? = null
+)
 
 @JsonClass(generateAdapter = true)
 data class GeminiInlineData(
@@ -48,13 +77,32 @@ data class GeminiGenerationConfig(
 data class GeminiGenerateRequest(
     val contents: List<GeminiContent>,
     val systemInstruction: GeminiContent? = null,
-    val generationConfig: GeminiGenerationConfig? = null
+    val generationConfig: GeminiGenerationConfig? = null,
+    val tools: List<GeminiTool>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GeminiWebChunk(
+    val uri: String? = null,
+    val title: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GeminiGroundingChunk(
+    val web: GeminiWebChunk? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GeminiGroundingMetadata(
+    val webSearchQueries: List<String>? = null,
+    val groundingChunks: List<GeminiGroundingChunk>? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class GeminiCandidate(
     val content: GeminiContent? = null,
-    val finishReason: String? = null
+    val finishReason: String? = null,
+    val groundingMetadata: GeminiGroundingMetadata? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -90,7 +138,9 @@ interface GeminiApiService {
 }
 
 object GeminiRetrofitClient {
-    private val moshi: Moshi = Moshi.Builder().build()
+    private val moshi: Moshi = Moshi.Builder()
+        .add(GeminiGoogleSearchTool::class.java, GeminiGoogleSearchToolAdapter())
+        .build()
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BASIC

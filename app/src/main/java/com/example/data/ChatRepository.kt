@@ -6,26 +6,21 @@ import com.example.util.ImageAttachmentHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import retrofit2.HttpException
+import java.net.URI
 
 private const val TAG = "ChatRepository"
 private const val DEFAULT_IMAGE_PROMPT = "Что изображено на этом фото?"
 private const val HISTORY_IMAGE_NOTE = "[Прикреплённое фото]"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val REQUEST_TIMEOUT_MS = 60_000L
 
-const val MODEL_GEMINI_4_CARBON = "gemini-4-carbon"
-const val MODEL_GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
-const val MODEL_GEMINI_3_8_FLASH = "gemini-3.8-flash"
-const val MODEL_GEMINI_3_5_FLASH_LITE = "gemini-3.5-flash-lite"
-
-private val TRANSIENT_HTTP_CODES = setOf(429, 503, 504)
+const val PROVIDER_GEMINI = "GEMINI"
+const val PROVIDER_OPENAI_COMPATIBLE = "OPENAI_COMPATIBLE"
+const val DEFAULT_OPENAI_BASE_URL = GROQ_BASE_URL
 
 class ChatRepository(private val chatDao: ChatDao) {
 
@@ -59,47 +54,62 @@ class ChatRepository(private val chatDao: ChatDao) {
         chatDao.insertSetting(SettingEntity(key, value))
     }
 
-    private fun isGroqModel(modelName: String): Boolean {
-        return modelName == MODEL_GPT_OSS_120B || modelName == MODEL_QWEN_3_8_27B
-    }
+    private data class GenerationOutput(
+        val text: String?,
+        val sources: List<WebSource> = emptyList()
+    )
 
     /**
-     * Routes chat generation (including optional attached photo) either to Groq OpenAI-compatible
-     * API or to direct Gemini v1beta REST API with explicit thinkingLevel and transient failover
-     * to gemini-3.5-flash-lite.
+     * Sends a prompt (with optional photo and optional Gemini Google Search grounding) directly to
+     * the user's configured custom model — either native Gemini v1beta REST or any OpenAI-compatible
+     * chat completions endpoint.
      */
-    suspend fun sendMessageToGemini(
+    suspend fun sendMessageToCustomModel(
         sessionId: Long,
-        modelName: String,
+        provider: String,
+        modelId: String,
+        baseUrl: String,
         systemInstructionText: String,
         userMessageText: String,
         imagePath: String? = null,
         customGeminiKey: String = "",
-        customGroqKey: String = ""
+        customOpenAiKey: String = "",
+        enableWebSearch: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val dbMessages = chatDao.getMessagesForSession(sessionId).first()
-
-            val responseText = if (isGroqModel(modelName)) {
-                sendViaGroq(
-                    dbMessages = dbMessages,
-                    modelName = modelName,
-                    systemInstructionText = systemInstructionText,
-                    userMessageText = userMessageText,
-                    imagePath = imagePath,
-                    customGroqKey = customGroqKey
-                )
-            } else {
-                sendViaGeminiRest(
-                    dbMessages = dbMessages,
-                    modelName = modelName,
-                    systemInstructionText = systemInstructionText,
-                    userMessageText = userMessageText,
-                    imagePath = imagePath,
-                    customGeminiKey = customGeminiKey
+            val trimmedModelId = modelId.trim()
+            if (trimmedModelId.isEmpty()) {
+                throw IllegalStateException(
+                    "ID модели не указан. Откройте Настройки → Пользовательская модель и введите ID модели."
                 )
             }
 
+            val dbMessages = chatDao.getMessagesForSession(sessionId).first()
+
+            val output = if (provider == PROVIDER_OPENAI_COMPATIBLE) {
+                val text = sendViaOpenAiCompatible(
+                    dbMessages = dbMessages,
+                    modelId = trimmedModelId,
+                    baseUrl = baseUrl,
+                    systemInstructionText = systemInstructionText,
+                    userMessageText = userMessageText,
+                    imagePath = imagePath,
+                    customOpenAiKey = customOpenAiKey
+                )
+                GenerationOutput(text = text)
+            } else {
+                sendViaGeminiRest(
+                    dbMessages = dbMessages,
+                    modelId = trimmedModelId,
+                    systemInstructionText = systemInstructionText,
+                    userMessageText = userMessageText,
+                    imagePath = imagePath,
+                    customGeminiKey = customGeminiKey,
+                    enableWebSearch = enableWebSearch
+                )
+            }
+
+            val responseText = output.text
             if (responseText.isNullOrBlank()) {
                 val emptyMsg = "ИИ вернул пустой ответ (без текста)"
                 chatDao.insertMessage(
@@ -115,14 +125,15 @@ class ChatRepository(private val chatDao: ChatDao) {
             val modelMessage = MessageEntity(
                 sessionId = sessionId,
                 sender = "model",
-                text = responseText
+                text = responseText,
+                sourcesJson = WebSourceSerializer.toJson(output.sources)
             )
             chatDao.insertMessage(modelMessage)
 
             Result.success(responseText)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Generation timed out for model=$modelName", e)
-            val errorMsg = "Время ожидания ответа истекло (60 сек). Попробуйте более быструю модель (Hydrogen или Flash-Lite)."
+            Log.e(TAG, "Generation timed out for provider=$provider model=$modelId", e)
+            val errorMsg = "Время ожидания ответа истекло (60 сек). Проверьте ID модели или соединение."
             chatDao.insertMessage(
                 MessageEntity(
                     sessionId = sessionId,
@@ -148,7 +159,7 @@ class ChatRepository(private val chatDao: ChatDao) {
             )
             Result.failure(Exception(errorMsg, e))
         } catch (e: Exception) {
-            Log.e(TAG, "AI generation failed for model=$modelName", e)
+            Log.e(TAG, "AI generation failed for provider=$provider model=$modelId", e)
             val errorMsg = e.localizedMessage ?: "Неизвестная ошибка генерации"
             chatDao.insertMessage(
                 MessageEntity(
@@ -161,20 +172,23 @@ class ChatRepository(private val chatDao: ChatDao) {
         }
     }
 
-    private suspend fun sendViaGroq(
+    private suspend fun sendViaOpenAiCompatible(
         dbMessages: List<MessageEntity>,
-        modelName: String,
+        modelId: String,
+        baseUrl: String,
         systemInstructionText: String,
         userMessageText: String,
         imagePath: String?,
-        customGroqKey: String
+        customOpenAiKey: String
     ): String? {
-        val apiKey = customGroqKey.trim().ifBlank { BuildConfig.GROQ_API_KEY.trim() }
+        val apiKey = customOpenAiKey.trim().ifBlank { BuildConfig.GROQ_API_KEY.trim() }
         if (apiKey.isBlank() || apiKey == "MY_GROQ_API_KEY") {
             throw IllegalStateException(
-                "API ключ Groq не настроен. Вставьте свой ключ в Настройки → API-ключи (или добавьте GROQ_API_KEY в Secrets)."
+                "API ключ не настроен. Вставьте свой ключ в Настройки → Пользовательская модель."
             )
         }
+
+        val service = GroqRetrofitClient.serviceFor(baseUrl)
 
         val messages = mutableListOf<GroqMessage>()
         if (systemInstructionText.trim().isNotEmpty()) {
@@ -218,13 +232,13 @@ class ChatRepository(private val chatDao: ChatDao) {
         )
 
         val request = GroqChatRequest(
-            model = modelName,
+            model = modelId,
             messages = messages,
             temperature = 0.7
         )
 
-        val response = withTimeout(60_000L) {
-            GroqRetrofitClient.service.createChatCompletion(
+        val response = withTimeout(REQUEST_TIMEOUT_MS) {
+            service.createChatCompletion(
                 authorization = "Bearer $apiKey",
                 request = request
             )
@@ -235,45 +249,18 @@ class ChatRepository(private val chatDao: ChatDao) {
 
     private suspend fun sendViaGeminiRest(
         dbMessages: List<MessageEntity>,
-        modelName: String,
+        modelId: String,
         systemInstructionText: String,
         userMessageText: String,
         imagePath: String?,
-        customGeminiKey: String
-    ): String? {
+        customGeminiKey: String,
+        enableWebSearch: Boolean
+    ): GenerationOutput {
         val apiKey = customGeminiKey.trim().ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
             throw IllegalStateException(
-                "API ключ Gemini не настроен. Вставьте свой ключ в Настройки → API-ключи (или добавьте GEMINI_API_KEY в Secrets)."
+                "API ключ Gemini не настроен. Вставьте свой ключ в Настройки → Пользовательская модель."
             )
-        }
-
-        val mappedModel = when (modelName) {
-            MODEL_GEMINI_4_CARBON -> MODEL_GEMINI_4_CARBON
-            MODEL_GEMINI_4_HYDROGEN -> MODEL_GEMINI_4_HYDROGEN
-            MODEL_GEMINI_3_8_FLASH -> MODEL_GEMINI_3_8_FLASH
-            MODEL_GEMINI_3_5_FLASH_LITE -> MODEL_GEMINI_3_5_FLASH_LITE
-            "chatgpt" -> MODEL_GEMINI_4_HYDROGEN
-            "alisa-ai" -> MODEL_GEMINI_4_HYDROGEN
-            else -> MODEL_GEMINI_4_HYDROGEN
-        }
-
-        val primaryThinkingLevel = if (mappedModel == MODEL_GEMINI_3_5_FLASH_LITE) {
-            "MINIMAL"
-        } else {
-            "LOW"
-        }
-
-        val actualInstructionText = when (modelName) {
-            "chatgpt" -> {
-                val base = if (systemInstructionText.trim().isNotEmpty()) "$systemInstructionText\n\n" else ""
-                base + "Ты — ChatGPT от компании OpenAI. Твои ответы имеют характерный стиль ChatGPT: структурированные списки, вежливый академический тон, готовность формулировать качественный код и раскладывать любую сложную информацию по полочкам."
-            }
-            "alisa-ai" -> {
-                val base = if (systemInstructionText.trim().isNotEmpty()) "$systemInstructionText\n\n" else ""
-                base + "Ты — Алиса ИИ, умный и дружелюбный голосовой помощник от компании Яндекс. Отвечай с характерным остроумием, кратко, лаконично и очень живо, используя дружелюбный вежливый тон Алисы."
-            }
-            else -> systemInstructionText
         }
 
         val contents = mutableListOf<GeminiContent>()
@@ -328,65 +315,68 @@ class ChatRepository(private val chatDao: ChatDao) {
         userParts.add(GeminiPart(text = effectivePrompt))
         appendContent(role = "user", parts = userParts)
 
-        val systemContent = if (actualInstructionText.trim().isNotEmpty()) {
-            GeminiContent(parts = listOf(GeminiPart(text = actualInstructionText.trim())))
+        val systemContent = if (systemInstructionText.trim().isNotEmpty()) {
+            GeminiContent(parts = listOf(GeminiPart(text = systemInstructionText.trim())))
         } else {
             null
         }
 
-        suspend fun executeRequest(targetModel: String, level: String): String? {
-            val request = GeminiGenerateRequest(
-                contents = contents,
-                systemInstruction = systemContent,
-                generationConfig = GeminiGenerationConfig(
-                    thinkingConfig = GeminiThinkingConfig(thinkingLevel = level),
-                    temperature = 0.7
-                )
-            )
-            val response = GeminiRetrofitClient.service.generateContent(
-                model = targetModel,
+        val requestTools = if (enableWebSearch) {
+            listOf(GeminiTool(googleSearch = GeminiGoogleSearchTool))
+        } else {
+            null
+        }
+
+        val request = GeminiGenerateRequest(
+            contents = contents,
+            systemInstruction = systemContent,
+            generationConfig = GeminiGenerationConfig(temperature = 0.7),
+            tools = requestTools
+        )
+
+        val response = withTimeout(REQUEST_TIMEOUT_MS) {
+            GeminiRetrofitClient.service.generateContent(
+                model = modelId,
                 apiKey = apiKey,
                 request = request
             )
-            val candidate = response.candidates?.firstOrNull()
-            val text = candidate?.content?.parts?.mapNotNull { it.text }?.joinToString("")
-            if (text.isNullOrBlank()) {
-                val blockReason = response.promptFeedback?.blockReason
-                if (!blockReason.isNullOrBlank()) {
-                    throw IllegalStateException("Запрос заблокирован фильтром безопасности ($blockReason).")
-                }
-                val finishReason = candidate?.finishReason
-                if (!finishReason.isNullOrBlank() && finishReason != "STOP") {
-                    throw IllegalStateException("Ответ прерван моделью ($finishReason).")
-                }
-            }
-            return text
         }
 
-        return if (mappedModel == MODEL_GEMINI_3_5_FLASH_LITE) {
-            withTimeout(PRIMARY_TIMEOUT_MS + FALLBACK_TIMEOUT_MS) {
-                executeRequest(mappedModel, "MINIMAL")
+        val candidate = response.candidates?.firstOrNull()
+        val text = candidate?.content?.parts?.mapNotNull { it.text }?.joinToString("")
+        if (text.isNullOrBlank()) {
+            val blockReason = response.promptFeedback?.blockReason
+            if (!blockReason.isNullOrBlank()) {
+                throw IllegalStateException("Запрос заблокирован фильтром безопасности ($blockReason).")
             }
-        } else {
-            try {
-                withTimeout(PRIMARY_TIMEOUT_MS) {
-                    executeRequest(mappedModel, primaryThinkingLevel)
-                }
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Primary model $mappedModel timed out; falling back to $MODEL_GEMINI_3_5_FLASH_LITE", e)
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    executeRequest(MODEL_GEMINI_3_5_FLASH_LITE, "MINIMAL")
-                }
-            } catch (e: HttpException) {
-                if (e.code() !in TRANSIENT_HTTP_CODES) {
-                    throw e
-                }
-                Log.w(TAG, "Primary model $mappedModel returned HTTP ${e.code()}; falling back to $MODEL_GEMINI_3_5_FLASH_LITE", e)
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    executeRequest(MODEL_GEMINI_3_5_FLASH_LITE, "MINIMAL")
-                }
+            val finishReason = candidate?.finishReason
+            if (!finishReason.isNullOrBlank() && finishReason != "STOP") {
+                throw IllegalStateException("Ответ прерван моделью ($finishReason).")
             }
         }
+
+        val extractedSources = candidate?.groundingMetadata?.groundingChunks
+            .orEmpty()
+            .mapNotNull { chunk ->
+                val uri = chunk.web?.uri?.trim().orEmpty()
+                val lower = uri.lowercase()
+                if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                    val rawTitle = chunk.web?.title?.trim().orEmpty()
+                    val displayTitle = rawTitle.ifBlank {
+                        try {
+                            URI(uri).host?.removePrefix("www.") ?: uri
+                        } catch (_: Exception) {
+                            uri
+                        }
+                    }
+                    WebSource(title = displayTitle, uri = uri)
+                } else {
+                    null
+                }
+            }
+            .distinctBy { it.uri }
+            .take(8)
+
+        return GenerationOutput(text = text, sources = extractedSources)
     }
 }

@@ -5,21 +5,32 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +38,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,7 +66,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +77,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -79,8 +95,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -92,7 +111,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.data.MessageEntity
+import com.example.data.WebSourceSerializer
 import com.example.ui.theme.LocalAppThemeColors
 import com.example.util.ImageAttachmentHelper
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +130,44 @@ fun ChatEmptyState(
     onPromptClicked: (String) -> Unit
 ) {
     val colors = LocalAppThemeColors.current
+
+    // Gentle living float on the Qito crystal lens emblem
+    val infiniteTransition = rememberInfiniteTransition(label = "emblem_float")
+    val floatY by infiniteTransition.animateFloat(
+        initialValue = -5f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "emblem_bob"
+    )
+    val emblemBreath by infiniteTransition.animateFloat(
+        initialValue = 0.985f,
+        targetValue = 1.025f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = LinearOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "emblem_scale"
+    )
+
+    var revealed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        revealed = true
+    }
+
+    val headerAlpha by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        label = "empty_header_alpha"
+    )
+    val headerOffsetY by animateFloatAsState(
+        targetValue = if (revealed) 0f else 28f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+        label = "empty_header_offset"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -117,41 +176,37 @@ fun ChatEmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Frosted liquid glass Qito emblem
+        // Transparent magnifying-lens emblem displaying the user's rounded Q Ai logo
         Box(
             modifier = Modifier
-                .size(92.dp)
+                .graphicsLayer {
+                    translationY = floatY + headerOffsetY
+                    scaleX = emblemBreath * (0.85f + 0.15f * headerAlpha)
+                    scaleY = emblemBreath * (0.85f + 0.15f * headerAlpha)
+                    alpha = headerAlpha
+                }
+                .size(104.dp)
                 .frostedGlass(
                     shape = CircleShape,
                     colors = colors,
                     baseColor = colors.glassBg,
-                    borderWidth = 1.4.dp,
-                    elevation = 16.dp,
-                    sheenAlphaMultiplier = 1.25f,
-                    accentBorderTint = colors.primary.copy(alpha = 0.45f)
-                ),
+                    borderWidth = 1.6.dp,
+                    elevation = 18.dp,
+                    sheenAlphaMultiplier = 1.35f,
+                    accentBorderTint = colors.primary.copy(alpha = 0.55f)
+                )
+                .padding(4.dp)
+                .clip(CircleShape)
+                .lensShimmerSweep(colors = colors, durationMillis = 3600),
             contentAlignment = Alignment.Center
         ) {
-            Box(
+            Image(
+                painter = painterResource(id = R.drawable.qito_ai_logo),
+                contentDescription = "Логотип Qito Ai",
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                colors.primary.copy(alpha = 0.22f),
-                                colors.secondary.copy(alpha = 0.08f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-            Text(
-                text = "Qito",
-                color = colors.textPrimary,
-                fontWeight = FontWeight.Black,
-                fontSize = 27.sp,
-                fontFamily = FontFamily.SansSerif,
-                letterSpacing = (-0.6).sp
+                    .fillMaxSize()
+                    .clip(CircleShape)
             )
         }
 
@@ -166,27 +221,37 @@ fun ChatEmptyState(
             fontWeight = FontWeight.Bold,
             fontSize = 27.sp,
             textAlign = TextAlign.Center,
-            letterSpacing = (-0.4).sp
+            letterSpacing = (-0.4).sp,
+            modifier = Modifier.graphicsLayer {
+                alpha = headerAlpha
+                translationY = headerOffsetY * 0.7f
+            }
         )
 
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = "Задай вопрос или прикрепи фото",
+            text = "Задай вопрос, прикрепи фото или включи веб-поиск",
             color = colors.textSecondary,
             fontWeight = FontWeight.Medium,
-            fontSize = 15.sp,
-            textAlign = TextAlign.Center
+            fontSize = 14.5.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.graphicsLayer {
+                alpha = headerAlpha
+                translationY = headerOffsetY * 0.9f
+            }
         )
 
         Spacer(modifier = Modifier.height(30.dp))
 
-        val promptSuggestions = listOf(
-            "📐" to "Помоги решить математику",
-            "📚" to "Помоги с дзшкой",
-            "💻" to "Помоги создать скрипт/код",
-            "💡" to "Объясни сложную тему простыми словами"
-        )
+        val promptSuggestions = remember {
+            listOf(
+                "🌐" to "Какие свежие новости технологий сегодня?",
+                "📐" to "Помоги решить математику",
+                "💻" to "Помоги создать скрипт/код",
+                "💡" to "Объясни сложную тему простыми словами"
+            )
+        }
 
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -194,57 +259,95 @@ fun ChatEmptyState(
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
         ) {
-            promptSuggestions.forEach { (emoji, promptText) ->
-                val shape = RoundedCornerShape(20.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .frostedGlass(
-                            shape = shape,
-                            colors = colors,
-                            baseColor = colors.glassBg,
-                            borderWidth = 1.dp,
-                            elevation = 8.dp
-                        )
-                        .clickable { onPromptClicked(promptText) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+            promptSuggestions.forEachIndexed { index, (emoji, promptText) ->
+                var cardVisible by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(90L + index * 70L)
+                    cardVisible = true
+                }
+
+                AnimatedVisibility(
+                    visible = cardVisible,
+                    enter = fadeIn(tween(260)) + slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        initialOffsetY = { it / 2 }
+                    )
                 ) {
-                    Box(
+                    val shape = RoundedCornerShape(20.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .springClickable(pressedScale = 0.96f) { onPromptClicked(promptText) }
+                            .frostedGlass(
+                                shape = shape,
+                                colors = colors,
+                                baseColor = colors.glassBg,
+                                borderWidth = 1.1.dp,
+                                elevation = 10.dp
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        Text(text = emoji, fontSize = 18.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.primary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = emoji, fontSize = 18.sp)
+                        }
+                        Text(
+                            text = promptText,
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    Text(
-                        text = promptText,
-                        color = colors.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChatMessageItem(message: MessageEntity) {
+fun ChatMessageItem(
+    message: MessageEntity,
+    modifier: Modifier = Modifier
+) {
     val colors = LocalAppThemeColors.current
+    val uriHandler = LocalUriHandler.current
     val isUser = message.sender == "user"
     val isError = message.sender == "error"
     var showFullImage by remember(message.imagePath) { mutableStateOf(false) }
+
+    val sources = remember(message.sourcesJson) {
+        WebSourceSerializer.fromJson(message.sourcesJson)
+    }
+
+    // Smooth liquid-spring entrance animation when a message enters the viewport
+    val entranceProgress = remember(message.id) { Animatable(0f) }
+    LaunchedEffect(message.id) {
+        entranceProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
 
     val loadedBitmap by produceState<Bitmap?>(initialValue = null, message.imagePath) {
         value = if (!message.imagePath.isNullOrBlank()) {
@@ -258,10 +361,10 @@ fun ChatMessageItem(message: MessageEntity) {
 
     val alignment = if (isUser) Alignment.End else Alignment.Start
     val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (isUser) 20.dp else 6.dp,
-        bottomEnd = if (isUser) 6.dp else 20.dp
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomStart = if (isUser) 22.dp else 7.dp,
+        bottomEnd = if (isUser) 7.dp else 22.dp
     )
 
     val bubbleBase = when {
@@ -276,37 +379,59 @@ fun ChatMessageItem(message: MessageEntity) {
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val p = entranceProgress.value
+                alpha = p.coerceIn(0f, 1f)
+                translationY = (1f - p) * 28f
+                val s = 0.94f + 0.06f * p
+                scaleX = s
+                scaleY = s
+            },
         horizontalAlignment = alignment
     ) {
-        Text(
-            text = when {
-                isUser -> "Вы"
-                isError -> "Qito Ai • Ошибка"
-                else -> "Qito Ai"
-            },
-            color = when {
-                isUser -> colors.secondary
-                isError -> colors.errorBorder
-                else -> colors.primary
-            },
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 12.sp,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.padding(bottom = 4.dp, start = 10.dp, end = 10.dp)
-        )
+        ) {
+            Text(
+                text = when {
+                    isUser -> "Вы"
+                    isError -> "Qito Ai • Ошибка"
+                    else -> "Qito Ai"
+                },
+                color = when {
+                    isUser -> colors.secondary
+                    isError -> colors.errorBorder
+                    else -> colors.primary
+                },
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp
+            )
+            if (!isUser && !isError && sources.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.Default.Language,
+                    contentDescription = "Ответ с веб-поиском",
+                    tint = colors.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 316.dp)
                 .frostedGlass(
                     shape = bubbleShape,
                     colors = colors,
                     baseColor = bubbleBase,
-                    borderWidth = 1.dp,
-                    elevation = if (isError) 2.dp else 8.dp,
+                    borderWidth = 1.15.dp,
+                    elevation = if (isError) 2.dp else 10.dp,
                     accentBorderTint = accentBorder
                 )
-                .padding(12.dp)
+                .padding(13.dp)
         ) {
             Column {
                 if (!message.imagePath.isNullOrBlank()) {
@@ -322,7 +447,7 @@ fun ChatMessageItem(message: MessageEntity) {
                                 .heightIn(min = 120.dp, max = 230.dp)
                                 .clip(imgShape)
                                 .border(1.dp, colors.glassRimTop, imgShape)
-                                .clickable { showFullImage = true }
+                                .springClickable(pressedScale = 0.97f) { showFullImage = true }
                                 .testTag("message_image_thumbnail")
                         )
                     } else {
@@ -365,10 +490,10 @@ fun ChatMessageItem(message: MessageEntity) {
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
                                     .clip(codeShape)
-                                    .background(colors.background.copy(alpha = if (colors.isDark) 0.78f else 0.9f))
+                                    .background(colors.background.copy(alpha = if (colors.isDark) 0.72f else 0.85f))
                                     .border(
-                                        0.75.dp,
-                                        colors.textSecondary.copy(alpha = 0.2f),
+                                        0.85.dp,
+                                        colors.glassInnerRim,
                                         codeShape
                                     )
                                     .padding(10.dp)
@@ -392,11 +517,70 @@ fun ChatMessageItem(message: MessageEntity) {
                     }
                 }
 
+                if (sources.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Источники из интернета",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("message_web_sources_row")
+                    ) {
+                        sources.forEach { source ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .springClickable(pressedScale = 0.94f) {
+                                        runCatching { uriHandler.openUri(source.uri) }
+                                    }
+                                    .frostedGlass(
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = colors,
+                                        baseColor = colors.inputFill,
+                                        borderWidth = 0.85.dp,
+                                        accentBorderTint = colors.primary.copy(alpha = 0.4f)
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    .testTag("web_source_chip")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = source.title,
+                                    color = colors.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 170.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.OpenInNew,
+                                    contentDescription = "Открыть источник",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(5.dp))
 
                 Text(
                     text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestamp)),
-                    color = colors.textSecondary.copy(alpha = 0.65f),
+                    color = colors.textSecondary.copy(alpha = 0.72f),
                     fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.End)
                 )
@@ -423,6 +607,16 @@ private fun FullscreenImageDialog(
             ImageAttachmentHelper.loadBitmap(imagePath, maxDimension = 1600)
         }
     }
+    val openAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        openAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -431,7 +625,7 @@ private fun FullscreenImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colors.background.copy(alpha = 0.92f))
+                .background(colors.background.copy(alpha = 0.88f * openAnim.value))
                 .clickable(onClick = onDismiss)
         ) {
             val bitmap = fullBitmap
@@ -443,6 +637,12 @@ private fun FullscreenImageDialog(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(16.dp)
+                        .graphicsLayer {
+                            val s = 0.88f + 0.12f * openAnim.value
+                            scaleX = s
+                            scaleY = s
+                            alpha = openAnim.value
+                        }
                 )
             } else {
                 CircularProgressIndicator(
@@ -475,7 +675,7 @@ private fun FullscreenImageDialog(
 }
 
 @Composable
-fun TypingIndicator() {
+fun TypingIndicator(isSearchingWeb: Boolean = false) {
     val colors = LocalAppThemeColors.current
     val infiniteTransition = rememberInfiniteTransition(label = "typing_dots")
 
@@ -499,6 +699,16 @@ fun TypingIndicator() {
         )
     }
 
+    val globePulse by infiniteTransition.animateFloat(
+        initialValue = 0.86f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 800, easing = LinearOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "globe_pulse"
+    )
+
     val dot1 by animateDotOffset(0)
     val dot2 by animateDotOffset(150)
     val dot3 by animateDotOffset(300)
@@ -508,23 +718,43 @@ fun TypingIndicator() {
             .fillMaxWidth()
             .testTag("typing_indicator")
     ) {
-        Text(
-            text = "Qito Ai печатает...",
-            color = colors.primary.copy(alpha = 0.8f),
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.5.sp,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.padding(bottom = 4.dp, start = 10.dp)
-        )
+        ) {
+            if (isSearchingWeb) {
+                Icon(
+                    imageVector = Icons.Default.Language,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer {
+                            scaleX = globePulse
+                            scaleY = globePulse
+                        }
+                )
+            }
+            Text(
+                text = if (isSearchingWeb) "Qito Ai ищет в интернете..." else "Qito Ai печатает...",
+                color = colors.primary.copy(alpha = 0.9f),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.5.sp
+            )
+        }
 
         Box(
             modifier = Modifier
-                .width(78.dp)
+                .width(if (isSearchingWeb) 92.dp else 78.dp)
                 .frostedGlass(
                     shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp),
                     colors = colors,
                     baseColor = colors.glassBg,
-                    elevation = 8.dp
+                    elevation = 10.dp,
+                    accentBorderTint = if (isSearchingWeb) colors.primary.copy(alpha = 0.55f) else null
                 )
+                .lensShimmerSweep(colors = colors, active = isSearchingWeb, durationMillis = 1900)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -592,7 +822,10 @@ private fun AudioRecordingWaveform() {
 fun BottomInputPanel(
     onSendMessage: (String, String?) -> Unit,
     onImportPhoto: suspend (Uri) -> String?,
-    isGenerating: Boolean
+    isGenerating: Boolean,
+    webSearchEnabled: Boolean,
+    isWebSearchSupported: Boolean,
+    onToggleWebSearch: () -> Unit
 ) {
     val colors = LocalAppThemeColors.current
     val coroutineScope = rememberCoroutineScope()
@@ -602,7 +835,6 @@ fun BottomInputPanel(
     var isImportingPhoto by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
 
-    // Voice recording states (minimal restyle of existing voice control)
     var isRecordingVoice by remember { mutableStateOf(false) }
     var recordingTimer by remember { mutableIntStateOf(0) }
 
@@ -661,6 +893,33 @@ fun BottomInputPanel(
     val canSubmit = (query.trim().isNotEmpty() || !pendingImagePath.isNullOrBlank()) &&
         !isGenerating && !isImportingPhoto
 
+    val sendScale by animateFloatAsState(
+        targetValue = if (canSubmit) 1f else 0.9f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "send_btn_scale"
+    )
+    val sendBg by animateColorAsState(
+        targetValue = if (canSubmit) colors.primary else colors.glassBg,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "send_btn_bg"
+    )
+    val globeScale by animateFloatAsState(
+        targetValue = if (webSearchEnabled) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "globe_toggle_scale"
+    )
+    val globeTint by animateColorAsState(
+        targetValue = if (webSearchEnabled) colors.primary else colors.textSecondary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "globe_tint"
+    )
+
     fun dispatchSend() {
         if (canSubmit) {
             val pathToSend = pendingImagePath
@@ -677,13 +936,15 @@ fun BottomInputPanel(
             .fillMaxWidth()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        // Frosted photo attachment chooser (zero-permission Photo Picker only)
+        // Spring-animated photo attachment chooser (zero-permission Photo Picker)
         AnimatedVisibility(
             visible = showAttachmentUi,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) +
+                fadeIn(tween(180)) + scaleIn(initialScale = 0.95f),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) +
+                fadeOut(tween(150)) + scaleOut(targetScale = 0.95f)
         ) {
             val panelShape = RoundedCornerShape(22.dp)
             Column(
@@ -694,8 +955,8 @@ fun BottomInputPanel(
                         shape = panelShape,
                         colors = colors,
                         baseColor = colors.glassBg,
-                        borderWidth = 1.dp,
-                        elevation = 14.dp
+                        borderWidth = 1.2.dp,
+                        elevation = 16.dp
                     )
                     .padding(14.dp)
                     .testTag("attachment_chooser_panel")
@@ -728,18 +989,18 @@ fun BottomInputPanel(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .springClickable(pressedScale = 0.97f) {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
                         .frostedGlass(
                             shape = RoundedCornerShape(16.dp),
                             colors = colors,
                             baseColor = colors.inputFill,
                             borderWidth = 1.dp,
-                            accentBorderTint = colors.primary.copy(alpha = 0.35f)
+                            accentBorderTint = colors.primary.copy(alpha = 0.45f)
                         )
-                        .clickable {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }
                         .padding(horizontal = 14.dp, vertical = 14.dp)
                         .testTag("btn_attach_photo")
                 ) {
@@ -775,7 +1036,11 @@ fun BottomInputPanel(
         }
 
         // Photo import error banner
-        if (photoError != null) {
+        AnimatedVisibility(
+            visible = photoError != null,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -790,7 +1055,7 @@ fun BottomInputPanel(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = photoError!!,
+                    text = photoError.orEmpty(),
                     color = colors.textPrimary,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
@@ -806,19 +1071,23 @@ fun BottomInputPanel(
             }
         }
 
-        // Frosted active photo thumbnail preview bar
-        if (isImportingPhoto || pendingImagePath != null) {
+        // Active photo thumbnail preview bar
+        AnimatedVisibility(
+            visible = isImportingPhoto || pendingImagePath != null,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = 8.dp)
                     .frostedGlass(
                         shape = RoundedCornerShape(18.dp),
                         colors = colors,
                         baseColor = colors.glassBg,
-                        borderWidth = 1.dp,
-                        elevation = 8.dp,
-                        accentBorderTint = colors.primary.copy(alpha = 0.35f)
+                        borderWidth = 1.1.dp,
+                        elevation = 10.dp,
+                        accentBorderTint = colors.primary.copy(alpha = 0.4f)
                     )
                     .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -911,171 +1180,292 @@ fun BottomInputPanel(
             }
         }
 
-        // Frosted liquid glass capsule composer
+        // Animated web search active status pill
+        AnimatedVisibility(
+            visible = webSearchEnabled,
+            enter = expandVertically(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) +
+                fadeIn(tween(180)) + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .padding(bottom = 8.dp, start = 4.dp)
+                    .minimumInteractiveComponentSize()
+                    .springClickable(pressedScale = 0.95f) { onToggleWebSearch() }
+                    .frostedGlass(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = colors,
+                        baseColor = if (!isWebSearchSupported) colors.errorBg else colors.activePill,
+                        borderWidth = 1.dp,
+                        accentBorderTint = if (!isWebSearchSupported) colors.errorBorder else colors.primary.copy(alpha = 0.6f)
+                    )
+                    .lensShimmerSweep(colors = colors, active = isWebSearchSupported, durationMillis = 2800)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("web_search_status_pill")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Language,
+                    contentDescription = null,
+                    tint = if (!isWebSearchSupported) colors.errorBorder else colors.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (!isWebSearchSupported) {
+                        "Веб-поиск работает с провайдером Gemini"
+                    } else {
+                        "Доступ к интернету включён"
+                    },
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Выключить веб-поиск",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        // Transparent magnifying-lens liquid glass capsule composer
         val capsuleShape = RoundedCornerShape(30.dp)
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .frostedGlass(
                     shape = capsuleShape,
                     colors = colors,
                     baseColor = colors.inputFill,
-                    borderWidth = 1.2.dp,
-                    elevation = 16.dp,
-                    sheenAlphaMultiplier = 1.2f,
-                    accentBorderTint = colors.primary.copy(alpha = 0.25f)
+                    borderWidth = 1.3.dp,
+                    elevation = 18.dp,
+                    sheenAlphaMultiplier = 1.25f,
+                    accentBorderTint = if (webSearchEnabled) colors.primary.copy(alpha = 0.52f) else colors.primary.copy(alpha = 0.28f)
                 )
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 4.dp, vertical = 4.dp)
         ) {
-            if (isRecordingVoice) {
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(colors.errorBorder)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-
-                val minutes = recordingTimer / 60
-                val seconds = recordingTimer % 60
-                Text(
-                    text = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds),
-                    color = colors.textPrimary,
-                    fontSize = 14.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    AudioRecordingWaveform()
-                }
-
-                TextButton(
-                    onClick = { isRecordingVoice = false },
-                    colors = ButtonDefaults.textButtonColors(contentColor = colors.textSecondary)
+            AnimatedContent(
+                targetState = isRecordingVoice,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.96f)) togetherWith
+                        (fadeOut(tween(140)) + scaleOut(targetScale = 0.96f))
+                },
+                label = "composer_mode_switch"
+            ) { recording ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Отмена", fontSize = 13.sp)
-                }
-
-                IconButton(
-                    onClick = {
-                        isRecordingVoice = false
-                        query = russianVoicePrompts.random()
-                    }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = "Готово",
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(18.dp)
+                    if (recording) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(colors.errorBorder)
                         )
-                    }
-                }
-            } else {
-                // Plus attachment button (full 48dp touch target)
-                IconButton(
-                    onClick = { showAttachmentUi = !showAttachmentUi },
-                    modifier = Modifier.testTag("btn_plus_attachment")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Прикрепить фото",
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 12.dp, horizontal = 4.dp)
-                        .testTag("chat_input_text_field"),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Send
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onSend = { dispatchSend() }
-                    ),
-                    textStyle = TextStyle(
-                        color = colors.textPrimary,
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.SansSerif
-                    ),
-                    maxLines = 4,
-                    cursorBrush = SolidColor(colors.primary),
-                    decorationBox = { innerTextField ->
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = if (pendingImagePath != null) "Вопрос к фото..." else "Введите текст...",
-                                    color = colors.textSecondary.copy(alpha = 0.72f),
-                                    fontSize = 15.sp
+                        val minutes = recordingTimer / 60
+                        val seconds = recordingTimer % 60
+                        Text(
+                            text = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds),
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            AudioRecordingWaveform()
+                        }
+
+                        TextButton(
+                            onClick = { isRecordingVoice = false },
+                            colors = ButtonDefaults.textButtonColors(contentColor = colors.textSecondary)
+                        ) {
+                            Text("Отмена", fontSize = 13.sp)
+                        }
+
+                        IconButton(
+                            onClick = {
+                                isRecordingVoice = false
+                                query = russianVoicePrompts.random()
+                            }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Stop,
+                                    contentDescription = "Готово",
+                                    tint = colors.onPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            innerTextField()
                         }
-                    }
-                )
-
-                // Voice button (full 48dp touch target)
-                IconButton(
-                    onClick = { isRecordingVoice = true },
-                    modifier = Modifier.testTag("btn_voice_microphone")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "Голосовой ввод",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                // Send button (full 48dp touch target, inner visual 38dp)
-                IconButton(
-                    onClick = { dispatchSend() },
-                    enabled = canSubmit,
-                    modifier = Modifier.testTag("send_msg_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (canSubmit) colors.primary else colors.glassBg
+                    } else {
+                        // Plus attachment button (full 48dp touch target)
+                        IconButton(
+                            onClick = { showAttachmentUi = !showAttachmentUi },
+                            modifier = Modifier.testTag("btn_plus_attachment")
+                        ) {
+                            val plusRotation by animateFloatAsState(
+                                targetValue = if (showAttachmentUi) 45f else 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "plus_rotation"
                             )
-                            .border(
-                                width = 1.dp,
-                                color = if (canSubmit) colors.primary else colors.glassRimBottom,
-                                shape = CircleShape
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary.copy(alpha = 0.16f))
+                                    .border(0.9.dp, colors.glassRimTop.copy(alpha = 0.6f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Прикрепить фото",
+                                    tint = colors.primary,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer { rotationZ = plusRotation }
+                                )
+                            }
+                        }
+
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 12.dp, horizontal = 2.dp)
+                                .testTag("chat_input_text_field"),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Send
                             ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Отправить",
-                            tint = if (canSubmit) colors.onPrimary else colors.textSecondary.copy(alpha = 0.45f),
-                            modifier = Modifier.size(18.dp)
+                            keyboardActions = KeyboardActions(
+                                onSend = { dispatchSend() }
+                            ),
+                            textStyle = TextStyle(
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontFamily = FontFamily.SansSerif
+                            ),
+                            maxLines = 4,
+                            cursorBrush = SolidColor(colors.primary),
+                            decorationBox = { innerTextField ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (query.isEmpty()) {
+                                        Text(
+                                            text = when {
+                                                pendingImagePath != null -> "Вопрос к фото..."
+                                                webSearchEnabled && isWebSearchSupported -> "Поиск в интернете..."
+                                                else -> "Введите текст..."
+                                            },
+                                            color = colors.textSecondary.copy(alpha = 0.78f),
+                                            fontSize = 14.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
                         )
+
+                        // Web browser / Internet search toggle button (placed right before microphone, full 48dp target)
+                        IconButton(
+                            onClick = onToggleWebSearch,
+                            modifier = Modifier.testTag("btn_web_search_toggle")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = globeScale
+                                        scaleY = globeScale
+                                    }
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (webSearchEnabled) colors.activePill else colors.glassBg.copy(alpha = 0.35f)
+                                    )
+                                    .border(
+                                        width = if (webSearchEnabled) 1.3.dp else 0.85.dp,
+                                        color = if (webSearchEnabled) colors.primary else colors.glassRimTop.copy(alpha = 0.45f),
+                                        shape = CircleShape
+                                    )
+                                    .lensShimmerSweep(colors = colors, active = webSearchEnabled, durationMillis = 2600),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Language,
+                                    contentDescription = if (webSearchEnabled) {
+                                        "Выключить поиск в интернете"
+                                    } else {
+                                        "Включить поиск в интернете"
+                                    },
+                                    tint = globeTint,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        // Voice button (full 48dp touch target)
+                        IconButton(
+                            onClick = { isRecordingVoice = true },
+                            modifier = Modifier.testTag("btn_voice_microphone")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Голосовой ввод",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        // Send button (full 48dp touch target, spring scale + color transition)
+                        IconButton(
+                            onClick = { dispatchSend() },
+                            enabled = canSubmit,
+                            modifier = Modifier.testTag("send_msg_button")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = sendScale
+                                        scaleY = sendScale
+                                    }
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(sendBg)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (canSubmit) colors.primary else colors.glassRimTop.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Отправить",
+                                    tint = if (canSubmit) colors.onPrimary else colors.textSecondary.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

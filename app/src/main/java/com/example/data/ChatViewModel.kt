@@ -24,8 +24,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         "Ты ИИ-ассистент Qito Ai, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке."
     )
 
-    // Default model to run (Gemini 4 Hydrogen is the fast default)
-    val activeModel = MutableStateFlow(MODEL_GEMINI_4_HYDROGEN)
+    // Custom Model configuration (provider + model ID + optional OpenAI-compatible base URL)
+    val customProvider = MutableStateFlow(PROVIDER_GEMINI)
+    val customModelId = MutableStateFlow("")
+    val customBaseUrl = MutableStateFlow(DEFAULT_OPENAI_BASE_URL)
 
     // Active design theme choice
     val activeTheme = MutableStateFlow("DARK")
@@ -33,9 +35,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // User name setting
     val userName = MutableStateFlow("")
 
-    // Optional personal API keys stored locally on device (override BuildConfig if set)
+    // Personal API keys stored locally on device (override BuildConfig if set)
     val geminiApiKey = MutableStateFlow("")
-    val groqApiKey = MutableStateFlow("")
+    val openAiApiKey = MutableStateFlow("")
+
+    // Live web search toggle (supported when provider == PROVIDER_GEMINI)
+    val webSearchEnabled = MutableStateFlow(false)
 
     // List of chat sessions stored locally in Room
     val sessions: StateFlow<List<ChatSessionEntity>> = repository.allSessions
@@ -59,7 +64,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        // Load saved configurations from local Room database
         viewModelScope.launch {
             val loadedInstruction = repository.getSetting(
                 "system_instruction",
@@ -68,19 +72,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             systemInstruction.value = loadedInstruction
                 .replace("ChatSptAi", "Qito Ai")
                 .replace("S-Ai", "Qito Ai")
-            val savedModel = repository.getSetting("active_model", MODEL_GEMINI_4_HYDROGEN)
-            activeModel.value = when (savedModel) {
-                "gemini-4-argon" -> MODEL_GEMINI_4_CARBON
-                else -> savedModel
+
+            val savedProvider = repository.getSetting("custom_provider", PROVIDER_GEMINI)
+            customProvider.value = if (savedProvider == PROVIDER_OPENAI_COMPATIBLE) {
+                PROVIDER_OPENAI_COMPATIBLE
+            } else {
+                PROVIDER_GEMINI
             }
+            customModelId.value = repository.getSetting("custom_model_id", "")
+            customBaseUrl.value = repository.getSetting("custom_base_url", DEFAULT_OPENAI_BASE_URL)
+                .ifBlank { DEFAULT_OPENAI_BASE_URL }
+
             val savedTheme = repository.getSetting("active_theme", "DARK")
             activeTheme.value = if (savedTheme in listOf("DARK", "LIGHT", "DARK_OLED")) savedTheme else "DARK"
             userName.value = repository.getSetting("user_name", "")
             geminiApiKey.value = repository.getSetting("gemini_api_key", "")
-            groqApiKey.value = repository.getSetting("groq_api_key", "")
+            openAiApiKey.value = repository.getSetting("groq_api_key", "")
+            webSearchEnabled.value = repository.getSetting("web_search_enabled", "false") == "true"
         }
 
-        // Automatically load or create active session
         viewModelScope.launch {
             sessions.collect { list ->
                 if (activeSessionId.value == null) {
@@ -114,12 +124,42 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveSettings(instruction: String, model: String) {
+    fun saveSystemInstruction(instruction: String) {
         viewModelScope.launch {
             systemInstruction.value = instruction
-            activeModel.value = model
             repository.saveSetting("system_instruction", instruction)
-            repository.saveSetting("active_model", model)
+        }
+    }
+
+    fun saveCustomModelConfig(
+        provider: String,
+        modelId: String,
+        baseUrl: String,
+        geminiKey: String,
+        openAiKey: String
+    ) {
+        viewModelScope.launch {
+            val normalizedProvider = if (provider == PROVIDER_OPENAI_COMPATIBLE) {
+                PROVIDER_OPENAI_COMPATIBLE
+            } else {
+                PROVIDER_GEMINI
+            }
+            val cleanModelId = modelId.trim()
+            val cleanBaseUrl = baseUrl.trim().ifBlank { DEFAULT_OPENAI_BASE_URL }
+            val cleanGeminiKey = geminiKey.trim()
+            val cleanOpenAiKey = openAiKey.trim()
+
+            customProvider.value = normalizedProvider
+            customModelId.value = cleanModelId
+            customBaseUrl.value = cleanBaseUrl
+            geminiApiKey.value = cleanGeminiKey
+            openAiApiKey.value = cleanOpenAiKey
+
+            repository.saveSetting("custom_provider", normalizedProvider)
+            repository.saveSetting("custom_model_id", cleanModelId)
+            repository.saveSetting("custom_base_url", cleanBaseUrl)
+            repository.saveSetting("gemini_api_key", cleanGeminiKey)
+            repository.saveSetting("groq_api_key", cleanOpenAiKey)
         }
     }
 
@@ -137,14 +177,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveApiKeys(geminiKey: String, groqKey: String) {
+    fun toggleWebSearch() {
+        setWebSearchEnabled(!webSearchEnabled.value)
+    }
+
+    fun setWebSearchEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            val cleanGemini = geminiKey.trim()
-            val cleanGroq = groqKey.trim()
-            geminiApiKey.value = cleanGemini
-            groqApiKey.value = cleanGroq
-            repository.saveSetting("gemini_api_key", cleanGemini)
-            repository.saveSetting("groq_api_key", cleanGroq)
+            webSearchEnabled.value = enabled
+            repository.saveSetting("web_search_enabled", enabled.toString())
         }
     }
 
@@ -178,14 +218,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             isGenerating.value = true
 
-            repository.sendMessageToGemini(
+            repository.sendMessageToCustomModel(
                 sessionId = sessionId,
-                modelName = activeModel.value,
+                provider = customProvider.value,
+                modelId = customModelId.value,
+                baseUrl = customBaseUrl.value,
                 systemInstructionText = systemInstruction.value,
                 userMessageText = trimmed,
                 imagePath = if (hasImage) imagePath else null,
                 customGeminiKey = geminiApiKey.value,
-                customGroqKey = groqApiKey.value
+                customOpenAiKey = openAiApiKey.value,
+                enableWebSearch = webSearchEnabled.value
             )
 
             isGenerating.value = false

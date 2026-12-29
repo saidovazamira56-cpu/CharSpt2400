@@ -16,8 +16,6 @@ import retrofit2.http.POST
 import java.util.concurrent.TimeUnit
 
 const val GROQ_BASE_URL = "https://api.groq.com/openai/v1/"
-const val MODEL_GPT_OSS_120B = "openai/gpt-oss-120b"
-const val MODEL_QWEN_3_8_27B = "qwen/qwen3.8-27b"
 
 /**
  * Represents a Groq OpenAI-compatible chat message.
@@ -189,14 +187,30 @@ object GroqRetrofitClient {
         .addInterceptor(loggingInterceptor)
         .build()
 
-    val service: GroqApiService by lazy {
-        Retrofit.Builder()
-            .baseUrl(GROQ_BASE_URL)
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(GroqApiService::class.java)
+    private val serviceCache = java.util.concurrent.ConcurrentHashMap<String, GroqApiService>()
+
+    fun normalizeBaseUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim().ifBlank { GROQ_BASE_URL }
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            throw IllegalArgumentException("Base URL должен начинаться с https:// или http://")
+        }
+        return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
     }
+
+    fun serviceFor(baseUrl: String): GroqApiService {
+        val normalized = normalizeBaseUrl(baseUrl)
+        return serviceCache.getOrPut(normalized) {
+            Retrofit.Builder()
+                .baseUrl(normalized)
+                .client(okHttpClient)
+                .addConverterFactory(MoshiConverterFactory.create(moshi))
+                .build()
+                .create(GroqApiService::class.java)
+        }
+    }
+
+    val service: GroqApiService by lazy { serviceFor(GROQ_BASE_URL) }
 
     fun parseErrorMessage(errorBody: String?): String? {
         if (errorBody.isNullOrBlank()) return null
