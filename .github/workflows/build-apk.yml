@@ -33,17 +33,19 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Accept SDK licenses and install required platform 36.1
+      - name: Accept SDK licenses and install Android 36.1
         shell: bash
         run: |
           set +o pipefail
           yes | sdkmanager --licenses >/dev/null || true
           set -o pipefail
-          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+          sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0" || echo "WARN: sdkmanager pre-install returned non-zero; Gradle sdkDownload will retry."
 
       - name: Verify required project files
+        shell: bash
         run: |
           if [ ! -f app/google-services.json ]; then
+            echo "### ❌ Error: \`app/google-services.json\` is missing in the repository!" >> "$GITHUB_STEP_SUMMARY"
             echo "ERROR: app/google-services.json is missing from the repository!" >&2
             exit 1
           fi
@@ -55,6 +57,7 @@ jobs:
           cache-provider: basic
 
       - name: Restore or generate debug.keystore
+        shell: bash
         run: |
           RESTORED=false
           if [ -f debug.keystore.base64 ]; then
@@ -85,6 +88,7 @@ jobs:
 
       - name: Extract app versionName and build tag
         id: meta
+        shell: bash
         run: |
           VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
           if [ -z "$VERSION_NAME" ]; then
@@ -96,9 +100,36 @@ jobs:
           echo "Resolved versionName=${VERSION_NAME}, tag_name=${TAG_NAME}"
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug -Pandroid.builder.sdkDownload=true --no-configuration-cache --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          free -h || true
+          ./gradlew :app:assembleDebug \
+            -Pandroid.builder.sdkDownload=true \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Write error summary on failure
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "## ❌ Build Debug APK failed"
+            if [ -f gradle-build.log ]; then
+              echo ""
+              echo "### Last 100 lines of Gradle log:"
+              echo '```text'
+              tail -n 100 gradle-build.log
+              echo '```'
+            else
+              echo "No \`gradle-build.log\` was created (failure occurred before Gradle started)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify APK output
+        shell: bash
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$APK_PATH" ]; then
