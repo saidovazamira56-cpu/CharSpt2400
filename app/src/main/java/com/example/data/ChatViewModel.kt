@@ -5,9 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.util.ImageAttachmentHelper
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -16,33 +13,18 @@ import kotlinx.coroutines.launch
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: ChatRepository
-    private val firestoreSyncRepository: FirestoreSyncRepository
-
-    // Current Firebase Auth user
-    val currentUser = MutableStateFlow<FirebaseUser?>(Firebase.auth.currentUser)
 
     init {
         val database = AppDatabase.getDatabase(application)
         repository = ChatRepository(database.chatDao())
-        firestoreSyncRepository = FirestoreSyncRepository(application)
-
-        // Listen for Firebase auth state changes
-        Firebase.auth.addAuthStateListener { auth ->
-            currentUser.value = auth.currentUser
-            val user = auth.currentUser
-            if (user != null) {
-                viewModelScope.launch {
-                    val name = user.displayName ?: user.email ?: "Пользователь"
-                    firestoreSyncRepository.saveUserProfile(name)
-                }
-            }
-        }
     }
 
     // System instruction (prompts chatbot roles)
-    val systemInstruction = MutableStateFlow("Ты ИИ-ассистент Qito Ai, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке.")
+    val systemInstruction = MutableStateFlow(
+        "Ты ИИ-ассистент Qito Ai, невероятно умный и отзывчивый собеседник. Отвечай подробно, профессионально и понятно на русском языке."
+    )
 
-    // Default model to run (Gemini 4 Hydrogen is the fast free-tier default)
+    // Default model to run (Gemini 4 Hydrogen is the fast default)
     val activeModel = MutableStateFlow(MODEL_GEMINI_4_HYDROGEN)
 
     // Active design theme choice
@@ -51,7 +33,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // User name setting
     val userName = MutableStateFlow("")
 
-    // List of chat sessions from history
+    // List of chat sessions stored locally in Room
     val sessions: StateFlow<List<ChatSessionEntity>> = repository.allSessions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -73,7 +55,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        // Load saved configurations
+        // Load saved configurations from local Room database
         viewModelScope.launch {
             val loadedInstruction = repository.getSetting(
                 "system_instruction",
@@ -114,9 +96,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val newId = repository.createNewSession(title)
             activeSessionId.value = newId
-            if (currentUser.value != null) {
-                firestoreSyncRepository.syncSession(newId, title, activeModel.value)
-            }
         }
     }
 
@@ -149,9 +128,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             userName.value = name
             repository.saveSetting("user_name", name)
-            if (currentUser.value != null) {
-                firestoreSyncRepository.saveUserProfile(name)
-            }
         }
     }
 
@@ -166,8 +142,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if ((trimmed.isEmpty() && !hasImage) || isGenerating.value) return
 
         viewModelScope.launch {
-            // Save prompt locally including optional persisted photo path
-            val userMsgId = repository.insertMessage(
+            repository.insertMessage(
                 MessageEntity(
                     sessionId = sessionId,
                     sender = "user",
@@ -176,41 +151,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
 
-            if (currentUser.value != null) {
-                val syncText = when {
-                    trimmed.isNotEmpty() && hasImage -> "[Фото] $trimmed"
-                    hasImage -> "[Фото]"
-                    else -> trimmed
-                }
-                firestoreSyncRepository.syncMessage(sessionId, userMsgId, "user", syncText)
-            }
-
             // Auto-rename session on the first message from default name
             val currentSession = sessions.value.find { it.id == sessionId }
             if (currentSession != null && currentSession.title == "Новый диалог") {
                 val rawTitle = trimmed.ifEmpty { "Фото" }
                 val shortTitle = if (rawTitle.length > 25) rawTitle.substring(0, 22) + "..." else rawTitle
                 repository.renameSession(sessionId, shortTitle)
-                if (currentUser.value != null) {
-                    firestoreSyncRepository.syncSession(sessionId, shortTitle, activeModel.value)
-                }
             }
 
             isGenerating.value = true
 
-            val result = repository.sendMessageToGemini(
+            repository.sendMessageToGemini(
                 sessionId = sessionId,
                 modelName = activeModel.value,
                 systemInstructionText = systemInstruction.value,
                 userMessageText = trimmed,
                 imagePath = if (hasImage) imagePath else null
             )
-
-            result.onSuccess { modelReply ->
-                if (currentUser.value != null) {
-                    firestoreSyncRepository.syncMessage(sessionId, System.currentTimeMillis(), "model", modelReply)
-                }
-            }
 
             isGenerating.value = false
         }

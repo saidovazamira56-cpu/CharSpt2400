@@ -35,10 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -46,7 +43,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,10 +50,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -80,7 +74,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -92,7 +85,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.ChatSessionEntity
 import com.example.data.ChatViewModel
@@ -107,15 +99,11 @@ import com.example.ui.components.frostedGlass
 import com.example.ui.theme.LocalAppThemeColors
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ThemeOptionsList
-import com.example.util.GoogleAuthManager
-import com.example.util.configureAppCheck
-import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val viewModel: ChatViewModel = viewModel()
@@ -166,21 +154,7 @@ fun MainContentScreen(viewModel: ChatViewModel) {
     val activeModel by viewModel.activeModel.collectAsState()
     val activeTheme by viewModel.activeTheme.collectAsState()
     val userName by viewModel.userName.collectAsState()
-    val currentUser by viewModel.currentUser.collectAsState()
-
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-
-    LaunchedEffect(Unit) {
-        GoogleAuthManager.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {},
-            onUnauthenticated = {},
-            scope = coroutineScope
-        )
-    }
 
     var showNameDialog by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
@@ -234,8 +208,7 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                         currentTheme = activeTheme,
                         onSelectTheme = { key ->
                             viewModel.saveTheme(key)
-                        },
-                        currentUser = currentUser
+                        }
                     )
                 }
             }
@@ -520,8 +493,7 @@ fun DrawerPanelContent(
     currentInstruction: String,
     onSaveSettings: (String, String) -> Unit,
     currentTheme: String,
-    onSelectTheme: (String) -> Unit,
-    currentUser: FirebaseUser?
+    onSelectTheme: (String) -> Unit
 ) {
     val colors = LocalAppThemeColors.current
     var isSettingsTabSelected by remember { mutableStateOf(false) }
@@ -888,153 +860,6 @@ fun DrawerPanelContent(
                         fontWeight = FontWeight.Bold
                     )
                 }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        GoogleAuthCard(currentUser = currentUser)
-    }
-}
-
-@Composable
-fun GoogleAuthCard(
-    currentUser: FirebaseUser?,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-    val colors = LocalAppThemeColors.current
-    var isSigningIn by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .frostedGlass(
-                shape = RoundedCornerShape(20.dp),
-                colors = colors,
-                baseColor = colors.glassBg,
-                borderWidth = 1.dp,
-                accentBorderTint = if (currentUser != null) colors.primary.copy(alpha = 0.4f) else null
-            )
-            .padding(14.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(colors.primary.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (currentUser != null) Icons.Default.CloudDone else Icons.Default.CloudQueue,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (currentUser != null) (currentUser.displayName ?: "Google Аккаунт") else "Firebase Облако",
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (currentUser != null) (currentUser.email ?: "Синхронизировано") else "Войдите для синхронизации",
-                    color = colors.textSecondary,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (authError != null) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = authError!!,
-                color = MaterialTheme.colorScheme.error,
-                fontSize = 11.5.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (currentUser == null) {
-            Button(
-                onClick = {
-                    isSigningIn = true
-                    authError = null
-                    GoogleAuthManager.onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = { isSigningIn = false },
-                        onAuthError = { err ->
-                            isSigningIn = false
-                            authError = err
-                        },
-                        scope = coroutineScope,
-                        onAuthCancelled = { isSigningIn = false }
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("google_sign_in_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = colors.onPrimary
-                ),
-                shape = RoundedCornerShape(14.dp),
-                enabled = !isSigningIn
-            ) {
-                if (isSigningIn) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        color = colors.onPrimary,
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.AccountCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Войти через Google",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
-                    )
-                }
-            }
-        } else {
-            OutlinedButton(
-                onClick = {
-                    GoogleAuthManager.signOut(credentialManager, coroutineScope)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("google_sign_out_button"),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f))
-            ) {
-                Text(
-                    text = "Выйти из аккаунта",
-                    color = colors.primary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
         }
     }

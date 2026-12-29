@@ -3,17 +3,6 @@ package com.example.data
 import android.util.Log
 import com.example.BuildConfig
 import com.example.util.ImageAttachmentHelper
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -36,19 +25,7 @@ const val MODEL_GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
 const val MODEL_GEMINI_3_8_FLASH = "gemini-3.8-flash"
 const val MODEL_GEMINI_3_5_FLASH_LITE = "gemini-3.5-flash-lite"
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded"
-)
+private val TRANSIENT_HTTP_CODES = setOf(429, 503, 504)
 
 class ChatRepository(private val chatDao: ChatDao) {
 
@@ -86,45 +63,10 @@ class ChatRepository(private val chatDao: ChatDao) {
         return modelName == MODEL_GPT_OSS_120B || modelName == MODEL_QWEN_3_8_27B
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
-    private fun createFirebaseModel(
-        modelName: String,
-        level: ThinkingLevel,
-        systemInstructionText: String
-    ): GenerativeModel {
-        return Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = if (systemInstructionText.trim().isNotEmpty()) {
-                content { text(systemInstructionText.trim()) }
-            } else {
-                null
-            }
-        )
-    }
-
     /**
      * Routes chat generation (including optional attached photo) either to Groq OpenAI-compatible
-     * API or to Firebase AI Logic (Gemini API via Firebase.ai) with explicit thinkingConfig
-     * and split-timeout transient failover to gemini-3.5-flash-lite.
+     * API or to direct Gemini v1beta REST API with explicit thinkingLevel and transient failover
+     * to gemini-3.5-flash-lite.
      */
     suspend fun sendMessageToGemini(
         sessionId: Long,
@@ -145,7 +87,7 @@ class ChatRepository(private val chatDao: ChatDao) {
                     imagePath = imagePath
                 )
             } else {
-                sendViaFirebaseAi(
+                sendViaGeminiRest(
                     dbMessages = dbMessages,
                     modelName = modelName,
                     systemInstructionText = systemInstructionText,
@@ -189,7 +131,8 @@ class ChatRepository(private val chatDao: ChatDao) {
             throw e
         } catch (e: HttpException) {
             val rawErrorBody = try { e.response()?.errorBody()?.string() } catch (_: Exception) { null }
-            val parsedMessage = GroqRetrofitClient.parseErrorMessage(rawErrorBody)
+            val parsedMessage = GeminiRetrofitClient.parseErrorMessage(rawErrorBody)
+                ?: GroqRetrofitClient.parseErrorMessage(rawErrorBody)
             val errorMsg = parsedMessage ?: "HTTP ${e.code()}: ${e.message()}"
             Log.e(TAG, "API HTTP error (${e.code()})", e)
             chatDao.insertMessage(
@@ -202,15 +145,7 @@ class ChatRepository(private val chatDao: ChatDao) {
             Result.failure(Exception(errorMsg, e))
         } catch (e: Exception) {
             Log.e(TAG, "AI generation failed for model=$modelName", e)
-            val rawMsg = e.localizedMessage ?: "Неизвестная ошибка генерации"
-            val hint = when {
-                rawMsg.contains("App Check", ignoreCase = true) || rawMsg.contains("403") ->
-                    " (Ошибка App Check / доступа. Проверьте, что проект собран с актуальным google-services.json.)"
-                modelName == MODEL_GEMINI_4_CARBON && rawMsg.contains("billing", ignoreCase = true) ->
-                    " (Модель Gemini 4 Carbon требует подключённого биллинга в Google Cloud. Выберите Gemini 4 Hydrogen или Flash-Lite.)"
-                else -> ""
-            }
-            val errorMsg = "$rawMsg$hint"
+            val errorMsg = e.localizedMessage ?: "Неизвестная ошибка генерации"
             chatDao.insertMessage(
                 MessageEntity(
                     sessionId = sessionId,
@@ -232,7 +167,7 @@ class ChatRepository(private val chatDao: ChatDao) {
         val apiKey = BuildConfig.GROQ_API_KEY
         if (apiKey.isBlank() || apiKey == "MY_GROQ_API_KEY") {
             throw IllegalStateException(
-                "API ключ Groq не настроен. Добавьте GROQ_API_KEY в панель Secrets в AI Studio или выберите модель Gemini."
+                "API ключ Groq не настроен. Добавьте GROQ_API_KEY в панель Secrets в AI Studio."
             )
         }
 
@@ -293,13 +228,20 @@ class ChatRepository(private val chatDao: ChatDao) {
         return response.choices?.firstOrNull()?.message?.content
     }
 
-    private suspend fun sendViaFirebaseAi(
+    private suspend fun sendViaGeminiRest(
         dbMessages: List<MessageEntity>,
         modelName: String,
         systemInstructionText: String,
         userMessageText: String,
         imagePath: String?
     ): String? {
+        val apiKey = BuildConfig.GEMINI_API_KEY
+        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
+            throw IllegalStateException(
+                "API ключ Gemini не настроен. Добавьте GEMINI_API_KEY в панель Secrets в AI Studio."
+            )
+        }
+
         val mappedModel = when (modelName) {
             MODEL_GEMINI_4_CARBON -> MODEL_GEMINI_4_CARBON
             MODEL_GEMINI_4_HYDROGEN -> MODEL_GEMINI_4_HYDROGEN
@@ -310,12 +252,10 @@ class ChatRepository(private val chatDao: ChatDao) {
             else -> MODEL_GEMINI_4_HYDROGEN
         }
 
-        // gemini-4-carbon, gemini-4-hydrogen and gemini-3.8-flash reject MINIMAL with HTTP 400; use LOW.
-        // gemini-3.5-flash-lite supports MINIMAL for ultra-fast responses.
         val primaryThinkingLevel = if (mappedModel == MODEL_GEMINI_3_5_FLASH_LITE) {
-            ThinkingLevel.MINIMAL
+            "MINIMAL"
         } else {
-            ThinkingLevel.LOW
+            "LOW"
         }
 
         val actualInstructionText = when (modelName) {
@@ -330,86 +270,103 @@ class ChatRepository(private val chatDao: ChatDao) {
             else -> systemInstructionText
         }
 
+        val contents = mutableListOf<GeminiContent>()
         val historyMessages = if (dbMessages.isNotEmpty()) dbMessages.dropLast(1) else emptyList()
-        val chatHistory: List<Content> = historyMessages
+        historyMessages
             .filter { it.sender == "user" || it.sender == "model" }
-            .mapNotNull { msg ->
+            .forEach { msg ->
                 val contentText = when {
                     msg.text.isNotBlank() && !msg.imagePath.isNullOrBlank() -> "$HISTORY_IMAGE_NOTE\n${msg.text}"
                     msg.text.isNotBlank() -> msg.text
                     !msg.imagePath.isNullOrBlank() -> HISTORY_IMAGE_NOTE
-                    else -> null
-                } ?: return@mapNotNull null
-
-                content(if (msg.sender == "user") "user" else "model") {
-                    text(contentText)
+                    else -> ""
+                }
+                if (contentText.isNotEmpty()) {
+                    contents.add(
+                        GeminiContent(
+                            role = if (msg.sender == "user") "user" else "model",
+                            parts = listOf(GeminiPart(text = contentText))
+                        )
+                    )
                 }
             }
 
-        val attachedBitmap = if (!imagePath.isNullOrBlank()) {
-            ImageAttachmentHelper.loadBitmap(imagePath)
-        } else {
-            null
-        }
-
-        val effectivePrompt = if (userMessageText.isBlank() && attachedBitmap != null) {
+        val effectivePrompt = if (userMessageText.isBlank() && !imagePath.isNullOrBlank()) {
             DEFAULT_IMAGE_PROMPT
         } else {
             userMessageText
         }
 
-        val primaryModel = createFirebaseModel(mappedModel, primaryThinkingLevel, actualInstructionText)
-        val fallbackModel = if (mappedModel != MODEL_GEMINI_3_5_FLASH_LITE) {
-            createFirebaseModel(MODEL_GEMINI_3_5_FLASH_LITE, ThinkingLevel.MINIMAL, actualInstructionText)
+        val userParts = mutableListOf<GeminiPart>()
+        if (!imagePath.isNullOrBlank()) {
+            val dataUrl = ImageAttachmentHelper.loadBase64DataUrl(imagePath)
+            val base64Data = dataUrl?.substringAfter("base64,", "")
+            if (!base64Data.isNullOrBlank()) {
+                userParts.add(
+                    GeminiPart(
+                        inlineData = GeminiInlineData(
+                            mimeType = "image/jpeg",
+                            data = base64Data
+                        )
+                    )
+                )
+            }
+        }
+        userParts.add(GeminiPart(text = effectivePrompt))
+        contents.add(GeminiContent(role = "user", parts = userParts))
+
+        val systemContent = if (actualInstructionText.trim().isNotEmpty()) {
+            GeminiContent(parts = listOf(GeminiPart(text = actualInstructionText.trim())))
         } else {
             null
         }
 
-        suspend fun executeAttempt(model: GenerativeModel): String? {
-            val chat = model.startChat(history = chatHistory)
-            val response = if (attachedBitmap != null) {
-                chat.sendMessage(
-                    content {
-                        image(attachedBitmap)
-                        text(effectivePrompt)
-                    }
+        suspend fun executeRequest(targetModel: String, level: String): String? {
+            val request = GeminiGenerateRequest(
+                contents = contents,
+                systemInstruction = systemContent,
+                generationConfig = GeminiGenerationConfig(
+                    thinkingConfig = GeminiThinkingConfig(thinkingLevel = level),
+                    temperature = 0.7
                 )
-            } else {
-                chat.sendMessage(effectivePrompt)
-            }
-            return response.text
+            )
+            val response = GeminiRetrofitClient.service.generateContent(
+                model = targetModel,
+                apiKey = apiKey,
+                request = request
+            )
+            return response.candidates
+                ?.firstOrNull()
+                ?.content
+                ?.parts
+                ?.mapNotNull { it.text }
+                ?.joinToString("")
         }
 
-        return try {
-            if (fallbackModel == null) {
-                withTimeout(PRIMARY_TIMEOUT_MS + FALLBACK_TIMEOUT_MS) {
-                    executeAttempt(primaryModel)
+        return if (mappedModel == MODEL_GEMINI_3_5_FLASH_LITE) {
+            withTimeout(PRIMARY_TIMEOUT_MS + FALLBACK_TIMEOUT_MS) {
+                executeRequest(mappedModel, "MINIMAL")
+            }
+        } else {
+            try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    executeRequest(mappedModel, primaryThinkingLevel)
                 }
-            } else {
-                try {
-                    withTimeout(PRIMARY_TIMEOUT_MS) {
-                        executeAttempt(primaryModel)
-                    }
-                } catch (e: TimeoutCancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    Log.w(TAG, "Primary model $mappedModel timed out; falling back to $MODEL_GEMINI_3_5_FLASH_LITE", e)
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        executeAttempt(fallbackModel)
-                    }
-                } catch (e: CancellationException) {
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Primary model $mappedModel timed out; falling back to $MODEL_GEMINI_3_5_FLASH_LITE", e)
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    executeRequest(MODEL_GEMINI_3_5_FLASH_LITE, "MINIMAL")
+                }
+            } catch (e: HttpException) {
+                if (e.code() !in TRANSIENT_HTTP_CODES) {
                     throw e
-                } catch (e: Exception) {
-                    if (!isTransientAiFailure(e)) {
-                        throw e
-                    }
-                    Log.w(TAG, "Primary model $mappedModel hit transient error; falling back to $MODEL_GEMINI_3_5_FLASH_LITE", e)
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        executeAttempt(fallbackModel)
-                    }
+                }
+                Log.w(TAG, "Primary model $mappedModel returned HTTP ${e.code()}; falling back to $MODEL_GEMINI_3_5_FLASH_LITE", e)
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    executeRequest(MODEL_GEMINI_3_5_FLASH_LITE, "MINIMAL")
                 }
             }
-        } finally {
-            attachedBitmap?.recycle()
         }
     }
 }
