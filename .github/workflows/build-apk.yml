@@ -24,26 +24,39 @@ jobs:
 
       - name: Check or restore google-services.json
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_VAR: ${{ vars.GOOGLE_SERVICES_JSON }}
         shell: bash
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              echo "Restoring app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+            if [ -f google-services.json ]; then
+              echo "Found google-services.json in repo root; copying to app/google-services.json..."
               mkdir -p app
-              if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '{'; then
-                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              cp google-services.json app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON_SECRET" ] || [ -n "$GOOGLE_SERVICES_JSON_VAR" ]; then
+              SOURCE_VAL="${GOOGLE_SERVICES_JSON_SECRET:-$GOOGLE_SERVICES_JSON_VAR}"
+              echo "Restoring app/google-services.json from GitHub GOOGLE_SERVICES_JSON..."
+              mkdir -p app
+              if printf '%s' "$SOURCE_VAL" | grep -q '{'; then
+                printf '%s' "$SOURCE_VAL" > app/google-services.json
               else
-                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+                printf '%s' "$SOURCE_VAL" | tr -d '[:space:]' | base64 -d > app/google-services.json
               fi
               echo "app/google-services.json restored."
             else
               {
                 echo "### ❌ Не найден файл \`app/google-services.json\`"
                 echo ""
-                echo "Загрузите файл \`app/google-services.json\` в репозиторий **или** добавьте его содержимое в **Settings → Secrets and variables → Actions → New repository secret** с именем \`GOOGLE_SERVICES_JSON\`."
+                echo "- Секрет \`GOOGLE_SERVICES_JSON\` пуст."
+                echo "- Переменная \`GOOGLE_SERVICES_JSON\` пуста."
+                echo "- Файлы в \`app/\`:"
+                echo '```text'
+                ls -la app/ 2>&1 || true
+                echo '```'
+                echo ""
+                echo "Добавьте содержимое \`app/google-services.json\` в **GitHub → Settings → Secrets and variables → Actions → Secrets → New repository secret** с точным именем \`GOOGLE_SERVICES_JSON\` (или загрузите файл \`google-services.json\` в папку \`app/\` на GitHub)."
               } >> "$GITHUB_STEP_SUMMARY"
-              echo "ERROR: app/google-services.json is missing and secret GOOGLE_SERVICES_JSON is not set." >&2
+              echo "ERROR: app/google-services.json is missing and GOOGLE_SERVICES_JSON secret/var is not set." >&2
               exit 1
             fi
           fi
