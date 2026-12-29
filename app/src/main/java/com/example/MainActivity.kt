@@ -173,6 +173,8 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                                     "gemini-3.8-flash" -> "Flash 3.8"
                                     "gemini-3.5-flash-lite" -> "Lite 3.5"
                                     "gemini-4-argon" -> "Argon 4.0"
+                                    "openai/gpt-oss-120b" -> "GPT-OSS"
+                                    "qwen/qwen3.8-27b" -> "Qwen 3.8"
                                     "chatgpt" -> "ChatGPT"
                                     "alisa-ai" -> "Алиса ИИ"
                                     else -> "Flash 3.8"
@@ -200,6 +202,8 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                                     "gemini-3.8-flash" to "ChatSpt Gemini 3.8 Flash (Стандарт)",
                                     "gemini-3.5-flash-lite" to "ChatSpt Gemini 3.5 Flash-Lite (Быстрый)",
                                     "gemini-4-argon" to "ChatSpt Gemini 4.0 Argon (Сложные задачи)",
+                                    "openai/gpt-oss-120b" to "Groq: openai/gpt-oss-120b",
+                                    "qwen/qwen3.8-27b" to "Groq: qwen/qwen3.8-27b",
                                     "chatgpt" to "ChatGPT (Стиль OpenAI)",
                                     "alisa-ai" to "Алиса ИИ (Стиль Yandex)"
                                 )
