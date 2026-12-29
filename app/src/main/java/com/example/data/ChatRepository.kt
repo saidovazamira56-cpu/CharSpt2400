@@ -73,7 +73,9 @@ class ChatRepository(private val chatDao: ChatDao) {
         modelName: String,
         systemInstructionText: String,
         userMessageText: String,
-        imagePath: String? = null
+        imagePath: String? = null,
+        customGeminiKey: String = "",
+        customGroqKey: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val dbMessages = chatDao.getMessagesForSession(sessionId).first()
@@ -84,7 +86,8 @@ class ChatRepository(private val chatDao: ChatDao) {
                     modelName = modelName,
                     systemInstructionText = systemInstructionText,
                     userMessageText = userMessageText,
-                    imagePath = imagePath
+                    imagePath = imagePath,
+                    customGroqKey = customGroqKey
                 )
             } else {
                 sendViaGeminiRest(
@@ -92,7 +95,8 @@ class ChatRepository(private val chatDao: ChatDao) {
                     modelName = modelName,
                     systemInstructionText = systemInstructionText,
                     userMessageText = userMessageText,
-                    imagePath = imagePath
+                    imagePath = imagePath,
+                    customGeminiKey = customGeminiKey
                 )
             }
 
@@ -162,12 +166,13 @@ class ChatRepository(private val chatDao: ChatDao) {
         modelName: String,
         systemInstructionText: String,
         userMessageText: String,
-        imagePath: String?
+        imagePath: String?,
+        customGroqKey: String
     ): String? {
-        val apiKey = BuildConfig.GROQ_API_KEY.trim()
+        val apiKey = customGroqKey.trim().ifBlank { BuildConfig.GROQ_API_KEY.trim() }
         if (apiKey.isBlank() || apiKey == "MY_GROQ_API_KEY") {
             throw IllegalStateException(
-                "API ключ Groq не настроен. Добавьте GROQ_API_KEY в панель Secrets в AI Studio (или в GitHub Secrets при сборке APK)."
+                "API ключ Groq не настроен. Вставьте свой ключ в Настройки → API-ключи (или добавьте GROQ_API_KEY в Secrets)."
             )
         }
 
@@ -233,12 +238,13 @@ class ChatRepository(private val chatDao: ChatDao) {
         modelName: String,
         systemInstructionText: String,
         userMessageText: String,
-        imagePath: String?
+        imagePath: String?,
+        customGeminiKey: String
     ): String? {
-        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+        val apiKey = customGeminiKey.trim().ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
             throw IllegalStateException(
-                "API ключ Gemini не настроен. Добавьте GEMINI_API_KEY в панель Secrets в AI Studio (или в GitHub Secrets при сборке APK)."
+                "API ключ Gemini не настроен. Вставьте свой ключ в Настройки → API-ключи (или добавьте GEMINI_API_KEY в Secrets)."
             )
         }
 

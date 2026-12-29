@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
@@ -80,6 +82,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -154,6 +158,8 @@ fun MainContentScreen(viewModel: ChatViewModel) {
     val activeModel by viewModel.activeModel.collectAsState()
     val activeTheme by viewModel.activeTheme.collectAsState()
     val userName by viewModel.userName.collectAsState()
+    val geminiApiKey by viewModel.geminiApiKey.collectAsState()
+    val groqApiKey by viewModel.groqApiKey.collectAsState()
     val coroutineScope = rememberCoroutineScope()
 
     var showNameDialog by remember { mutableStateOf(false) }
@@ -208,6 +214,11 @@ fun MainContentScreen(viewModel: ChatViewModel) {
                         currentTheme = activeTheme,
                         onSelectTheme = { key ->
                             viewModel.saveTheme(key)
+                        },
+                        currentGeminiKey = geminiApiKey,
+                        currentGroqKey = groqApiKey,
+                        onSaveApiKeys = { geminiKey, groqKey ->
+                            viewModel.saveApiKeys(geminiKey, groqKey)
                         }
                     )
                 }
@@ -493,7 +504,10 @@ fun DrawerPanelContent(
     currentInstruction: String,
     onSaveSettings: (String, String) -> Unit,
     currentTheme: String,
-    onSelectTheme: (String) -> Unit
+    onSelectTheme: (String) -> Unit,
+    currentGeminiKey: String,
+    currentGroqKey: String,
+    onSaveApiKeys: (String, String) -> Unit
 ) {
     val colors = LocalAppThemeColors.current
     var isSettingsTabSelected by remember { mutableStateOf(false) }
@@ -860,6 +874,209 @@ fun DrawerPanelContent(
                         fontWeight = FontWeight.Bold
                     )
                 }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                var localGeminiKey by remember(currentGeminiKey) { mutableStateOf(currentGeminiKey) }
+                var localGroqKey by remember(currentGroqKey) { mutableStateOf(currentGroqKey) }
+                var showGeminiKey by remember { mutableStateOf(false) }
+                var showGroqKey by remember { mutableStateOf(false) }
+                var apiKeysSavedFeedback by remember { mutableStateOf(false) }
+
+                val hasBuildGemini = BuildConfig.GEMINI_API_KEY.isNotBlank() &&
+                    BuildConfig.GEMINI_API_KEY != "MY_GEMINI_API_KEY"
+                val hasBuildGroq = BuildConfig.GROQ_API_KEY.isNotBlank() &&
+                    BuildConfig.GROQ_API_KEY != "MY_GROQ_API_KEY"
+
+                LaunchedEffect(apiKeysSavedFeedback) {
+                    if (apiKeysSavedFeedback) {
+                        kotlinx.coroutines.delay(2000)
+                        apiKeysSavedFeedback = false
+                    }
+                }
+
+                Text(
+                    text = "API-ключи (локально)",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Хранятся только на вашем устройстве. Не вшиваются в APK.",
+                    color = colors.textSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val geminiStatus = when {
+                    currentGeminiKey.isNotBlank() -> "Свой ключ"
+                    hasBuildGemini -> "Из сборки"
+                    else -> "Не указан"
+                }
+                val groqStatus = when {
+                    currentGroqKey.isNotBlank() -> "Свой ключ"
+                    hasBuildGroq -> "Из сборки"
+                    else -> "Не указан"
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .frostedGlass(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = colors,
+                            baseColor = colors.glassBg,
+                            borderWidth = 1.dp
+                        )
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Gemini API Key",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = geminiStatus,
+                            color = if (geminiStatus == "Не указан") colors.textSecondary else colors.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        )
+                    }
+                    OutlinedTextField(
+                        value = localGeminiKey,
+                        onValueChange = { localGeminiKey = it },
+                        placeholder = {
+                            Text(
+                                text = "Вставьте AIza...",
+                                color = colors.textSecondary.copy(alpha = 0.6f),
+                                fontSize = 13.sp
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showGeminiKey = !showGeminiKey },
+                                modifier = Modifier.testTag("toggle_gemini_key_visibility")
+                            ) {
+                                Icon(
+                                    imageVector = if (showGeminiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showGeminiKey) "Скрыть ключ Gemini" else "Показать ключ Gemini",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        },
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_gemini_api_key"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.inputFill,
+                            unfocusedContainerColor = colors.inputFill,
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.glassRimBottom,
+                            cursorColor = colors.primary
+                        )
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Groq API Key (опционально)",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = groqStatus,
+                            color = if (groqStatus == "Не указан") colors.textSecondary else colors.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        )
+                    }
+                    OutlinedTextField(
+                        value = localGroqKey,
+                        onValueChange = { localGroqKey = it },
+                        placeholder = {
+                            Text(
+                                text = "Вставьте gsk_...",
+                                color = colors.textSecondary.copy(alpha = 0.6f),
+                                fontSize = 13.sp
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = if (showGroqKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showGroqKey = !showGroqKey },
+                                modifier = Modifier.testTag("toggle_groq_key_visibility")
+                            ) {
+                                Icon(
+                                    imageVector = if (showGroqKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showGroqKey) "Скрыть ключ Groq" else "Показать ключ Groq",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        },
+                        textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_groq_api_key"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.inputFill,
+                            unfocusedContainerColor = colors.inputFill,
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.glassRimBottom,
+                            cursorColor = colors.primary
+                        )
+                    )
+
+                    Button(
+                        onClick = {
+                            onSaveApiKeys(localGeminiKey, localGroqKey)
+                            apiKeysSavedFeedback = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("btn_save_api_keys"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary
+                        ),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Done,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (apiKeysSavedFeedback) "Ключи сохранены" else "Сохранить ключи",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

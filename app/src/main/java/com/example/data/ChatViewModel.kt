@@ -33,6 +33,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // User name setting
     val userName = MutableStateFlow("")
 
+    // Optional personal API keys stored locally on device (override BuildConfig if set)
+    val geminiApiKey = MutableStateFlow("")
+    val groqApiKey = MutableStateFlow("")
+
     // List of chat sessions stored locally in Room
     val sessions: StateFlow<List<ChatSessionEntity>> = repository.allSessions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -72,6 +76,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val savedTheme = repository.getSetting("active_theme", "DARK")
             activeTheme.value = if (savedTheme in listOf("DARK", "LIGHT", "DARK_OLED")) savedTheme else "DARK"
             userName.value = repository.getSetting("user_name", "")
+            geminiApiKey.value = repository.getSetting("gemini_api_key", "")
+            groqApiKey.value = repository.getSetting("groq_api_key", "")
         }
 
         // Automatically load or create active session
@@ -131,6 +137,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveApiKeys(geminiKey: String, groqKey: String) {
+        viewModelScope.launch {
+            val cleanGemini = geminiKey.trim()
+            val cleanGroq = groqKey.trim()
+            geminiApiKey.value = cleanGemini
+            groqApiKey.value = cleanGroq
+            repository.saveSetting("gemini_api_key", cleanGemini)
+            repository.saveSetting("groq_api_key", cleanGroq)
+        }
+    }
+
     suspend fun importPickedPhoto(uri: Uri): String? {
         return ImageAttachmentHelper.saveImageFromUri(getApplication(), uri)
     }
@@ -166,7 +183,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 modelName = activeModel.value,
                 systemInstructionText = systemInstruction.value,
                 userMessageText = trimmed,
-                imagePath = if (hasImage) imagePath else null
+                imagePath = if (hasImage) imagePath else null,
+                customGeminiKey = geminiApiKey.value,
+                customGroqKey = groqApiKey.value
             )
 
             isGenerating.value = false
