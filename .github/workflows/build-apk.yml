@@ -22,6 +22,40 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Check or restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              echo "Restoring app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+              mkdir -p app
+              if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '{'; then
+                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              else
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+              fi
+              echo "app/google-services.json restored."
+            else
+              {
+                echo "### ❌ Не найден файл \`app/google-services.json\`"
+                echo ""
+                echo "Загрузите файл \`app/google-services.json\` в репозиторий **или** добавьте его содержимое в **Settings → Secrets and variables → Actions → New repository secret** с именем \`GOOGLE_SERVICES_JSON\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "ERROR: app/google-services.json is missing and secret GOOGLE_SERVICES_JSON is not set." >&2
+              exit 1
+            fi
+          fi
+          for f in app/google-services.json gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties; do
+            if [ ! -f "$f" ]; then
+              echo "### ❌ Missing required file: \`$f\`" >> "$GITHUB_STEP_SUMMARY"
+              echo "ERROR: Missing required file: $f" >&2
+              exit 1
+            fi
+          done
+          ls -la app/google-services.json gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
+
       - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
@@ -40,16 +74,6 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           set -o pipefail
           sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0" || echo "WARN: sdkmanager pre-install returned non-zero; Gradle sdkDownload will retry."
-
-      - name: Verify required project files
-        shell: bash
-        run: |
-          if [ ! -f app/google-services.json ]; then
-            echo "### ❌ Error: \`app/google-services.json\` is missing in the repository!" >> "$GITHUB_STEP_SUMMARY"
-            echo "ERROR: app/google-services.json is missing from the repository!" >&2
-            exit 1
-          fi
-          ls -la app/google-services.json gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -111,22 +135,20 @@ jobs:
             --no-configuration-cache \
             --stacktrace 2>&1 | tee gradle-build.log
 
-      - name: Write error summary on failure
+      - name: Write Gradle error summary on failure
         if: failure()
         shell: bash
         run: |
-          {
-            echo "## ❌ Build Debug APK failed"
-            if [ -f gradle-build.log ]; then
+          if [ -f gradle-build.log ]; then
+            {
+              echo "## ❌ Build Debug APK failed"
               echo ""
               echo "### Last 100 lines of Gradle log:"
               echo '```text'
               tail -n 100 gradle-build.log
               echo '```'
-            else
-              echo "No \`gradle-build.log\` was created (failure occurred before Gradle started)."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Verify APK output
         shell: bash
